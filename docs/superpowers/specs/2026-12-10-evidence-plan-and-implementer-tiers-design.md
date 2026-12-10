@@ -171,6 +171,21 @@ Everything extends paths that already exist. There are no new tools and no new p
    - All three are omitted when empty or zero (`omitempty`, like the event's other optional
      counts).
    - `tier_underprovisioned` and `ac_evidence_unmatched` join `scorecard.countedCriteria`.
+7. **Scorecard tier view.** The staged default below compares the cheap and frontier tiers, and
+   the cohorts cannot show that: they group by implementer model, which splits with every model
+   version and blurs when a tier maps to another model. So the scorecard gains a separate rollup.
+   - `scorecard.Scorecard` gains `ByDispatchTier []Group` (`json:"by_dispatch_tier"`), computed
+     by `groupTasks` like `ByReviewModel`, keyed by source, run kind and the task snapshot's
+     `DispatchTier`. `CohortKey` gains `DispatchTier string` (`json:"dispatch_tier,omitempty"`),
+     set only by this view, so `Cohorts`, `ByReviewModel`, the per-publisher views and their JSON
+     are unchanged.
+   - A task with no `DispatchTier` is left out of the view: untiered runs predate tiers or come
+     from callers that send none, and counting them as frontier would bias the comparison.
+   - The view carries no regression baseline. Its groups differ by tier by design, so comparing one
+     with another as a "baseline" would report a tier difference as a regression. Each group has
+     no `baseline` and its `regression` is `no_baseline`.
+   - Nothing else changes: revisit signals, the gnome-topbar daemon and the per-publisher views
+     keep their keys.
 
 ### Data flow
 
@@ -215,8 +230,8 @@ working.
 
 The tier rule starts with frontier as the default. Only fix rounds move to cheap, because the pull
 request reviews them again. The default moves from frontier to standard in a later, explicit
-change, once the scorecard shows at least 30 recorded outcomes in both the cheap and the frontier
-cohorts, and cheap's major-escape rate is no higher than frontier's.
+change, once the scorecard's `by_dispatch_tier` view shows at least 30 recorded outcomes in both the
+cheap and the frontier groups, and cheap's major-escape rate is no higher than frontier's.
 
 ### Testing
 
@@ -247,6 +262,10 @@ All tests run under `go test -race ./...` without network access.
   - escalating findings that are only submission defects never set `redispatch_tier`.
 - **Stats:** the new fields appear when set and are omitted when empty or zero;
   `scorecard.TaskSnapshot.DispatchTier` round-trips; the two new criteria are counted.
+- **Scorecard tier view:** a `Compute` test over runs with cheap, frontier and untiered tasks
+  shows one `by_dispatch_tier` group per tier with that tier's escape counts, no group for the
+  untiered tasks, no baseline on any tier group, and `Cohorts` and `ByReviewModel` identical to
+  the result without the view.
 - **Protocol:** the size, bundle-identity and `check-protocol-docs.sh` checks pass, including the
   new heading and §4.2 term checks.
 
@@ -290,6 +309,11 @@ acceptance criteria, because tests cannot produce them.
 - **Staged default.** The data showing cheaper models are safe is confounded, and outcomes are
   recorded for only 40% of primary sessions. Only fix rounds, which their pull request reviews
   again, move to cheap now.
+- **A separate tier rollup, not a tier in the cohort key.** Added during review, at the
+  maintainer's choice. Putting the tier in `CohortKey` would split every cohort, shrink each below
+  the regression threshold, and need a ruling on whether baselines must match tiers. A separate
+  `by_dispatch_tier` view gives the staged default its comparison and leaves cohorts, baselines and
+  revisit signals as they are.
 
 ## Goal / Acceptance criteria
 
@@ -348,6 +372,10 @@ escalates and records, with frontier kept as the default.
   `validate_task_spec` event also carries `evidence_plan_entries` and `not_provable_by_diff`.
   `scorecard.TaskSnapshot` carries `dispatch_tier`. Each is omitted when empty or zero.
   `tier_underprovisioned` and `ac_evidence_unmatched` are in `scorecard.countedCriteria`.
+- `scorecard.Compute` returns a `by_dispatch_tier` view: one group per source, run kind and
+  dispatch tier, with the same metrics as `by_review_model`, no group for tasks without a tier, and
+  no regression baseline (`regression: no_baseline`). `Cohorts`, `ByReviewModel` and the
+  per-publisher views are unchanged. A `Compute` test covers it.
 - `docs/protocol/controller.md` has a "Which tier an implementer earns" section with the rule in
   this spec (cheap for fix rounds with at most 4 criteria that are not COMPLEX; frontier otherwise;
   standard defined but not yet assigned) and a redispatch step. Its "Completion guard" block moves
