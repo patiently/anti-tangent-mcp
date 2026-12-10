@@ -862,10 +862,11 @@ var templateFuncs = template.FuncMap{
 
 // indentContinuation indents every non-blank line after the first of list
 // item n by the width of its "n. " marker, so a multi-line item's later lines
-// stay under its text instead of reading as items of their own.
+// stay under its text instead of reading as items of their own. A CRLF or a
+// bare CR breaks the line as LF does, and is written back as LF.
 func indentContinuation(n int, s string) string {
 	pad := strings.Repeat(" ", len(strconv.Itoa(n))+len(". "))
-	lines := strings.Split(s, "\n")
+	lines := strings.Split(crlfToLF.Replace(s), "\n")
 	for i := 1; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) != "" {
 			lines[i] = pad + lines[i]
@@ -873,6 +874,8 @@ func indentContinuation(n int, s string) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+var crlfToLF = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 // render parses the whole embedded template set and executes the named one.
 //

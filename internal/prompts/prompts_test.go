@@ -291,6 +291,25 @@ func TestRenderPost_NumberedCriteriaIndentContinuationLines(t *testing.T) {
 	assert.Contains(t, plain.User, "Acceptance criteria:\n- first\n2. embedded\n\nlast line\n- next\n")
 }
 
+// A bare CR or a CRLF breaks a criterion's line as LF does, so a line after
+// either is indented too; the unnumbered list still renders the criterion as sent.
+func TestRenderPost_NumberedCriteriaIndentAfterCarriageReturn(t *testing.T) {
+	for name, criterion := range map[string]string{"CR": "first\r2. embedded", "CRLF": "first\r\n2. embedded"} {
+		t.Run(name, func(t *testing.T) {
+			spec := session.TaskSpec{Title: "T", Goal: "G", AcceptanceCriteria: []string{criterion, "next"}}
+			pointers := []EvidencePointer{{CriterionIndex: 2, Where: "TestNext"}}
+
+			numbered, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok", EvidencePointers: pointers})
+			require.NoError(t, err)
+			assert.Contains(t, numbered.User, "Acceptance criteria:\n1. first\n   2. embedded\n2. next\n")
+
+			plain, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok"})
+			require.NoError(t, err)
+			assert.Contains(t, plain.User, "Acceptance criteria:\n- "+criterion+"\n- next\n")
+		})
+	}
+}
+
 // A continuation line sits under its own criterion's text, so the indent
 // follows the marker's width: `10. ` is four columns, not three.
 func TestRenderPost_ContinuationIndentFollowsMarkerWidth(t *testing.T) {
