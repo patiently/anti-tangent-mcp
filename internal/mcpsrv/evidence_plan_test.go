@@ -63,6 +63,40 @@ func TestValidateTaskSpec_MalformedEvidencePlanDoesNotFailTheCall(t *testing.T) 
 	assert.NotEmpty(t, env.SessionID)
 }
 
+// A degraded evidence plan still returns a session, so the operator learns of
+// it only from stderr: one warning per call, none for a clean plan.
+func TestValidateTaskSpec_DegradedEvidencePlanLogsOneWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name, plan string
+		warns      int
+	}{
+		{"clean plan", `[{"criterion_index":1,"evidence":"a","provable_by_diff":true},{"criterion_index":2,"evidence":"b","provable_by_diff":true}]`, 0},
+		{"entries dropped", `[{"criterion_index":1,"evidence":"a","provable_by_diff":true},{"criterion_index":3,"evidence":"x","provable_by_diff":true},{"criterion_index":1,"evidence":"dup","provable_by_diff":true}]`, 1},
+		{"empty plan", `[]`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			h, rv := newRulingsHandlers(t)
+			rv.resp = preResp("", tc.plan)
+			_, env, err := h.ValidateTaskSpec(context.Background(), nil, ValidateTaskSpecArgs{TaskTitle: "T", Goal: "G", AcceptanceCriteria: twoACs})
+			require.NoError(t, err)
+			require.NotEmpty(t, env.SessionID)
+
+			var warns int
+			for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+				if strings.Contains(line, `"level":"WARN"`) && strings.Contains(line, "evidence plan degraded") {
+					warns++
+				}
+			}
+			assert.Equal(t, tc.warns, warns, buf.String())
+		})
+	}
+}
+
 func TestValidateTaskSpec_DispatchTier(t *testing.T) {
 	t.Run("trimmed, lower-cased and stored", func(t *testing.T) {
 		h, rv := newRulingsHandlers(t)
@@ -116,9 +150,9 @@ func TestValidateCompletion_ACEvidenceReachesThePromptAndUnmatchedIsReportedOnce
 	user := rv.LastRequest.User
 	assert.Equal(t, verdict.Schema(), rv.LastRequest.JSONSchema)
 	assert.Contains(t, user, "## Evidence plan (binding)")
-	assert.Contains(t, user, "  Pointer: TestOne in f_test.go")
+	assert.Contains(t, user, "\ncriterion 1: TestOne in f_test.go\n")
 	assert.Contains(t, user, "## Evidence pointers (caller-attested)")
-	assert.Contains(t, user, "- Criterion 2 (AC two): TestTwo run in test_evidence")
+	assert.Contains(t, user, "\ncriterion 2 (AC two): TestTwo run in test_evidence\n")
 	assert.NotContains(t, user, "UNMATCHED-POINTER-7")
 	assert.NotContains(t, user, "UNMATCHED-POINTER-9")
 
@@ -143,7 +177,7 @@ func TestValidateCompletion_LightweightPointersAreUnbound(t *testing.T) {
 	env := completeWith(t, h, rv, args, passResp("claude-opus-4-7"))
 
 	assert.Contains(t, rv.LastRequest.User, "## Evidence pointers (unbound)")
-	assert.Contains(t, rv.LastRequest.User, "- Criterion 3: TestThree")
+	assert.Contains(t, rv.LastRequest.User, "\ncriterion 3: TestThree")
 	assert.NotContains(t, rv.LastRequest.User, "## Evidence plan (binding)")
 	for _, f := range env.Findings {
 		assert.NotEqual(t, acEvidenceUnmatched, f.Criterion)

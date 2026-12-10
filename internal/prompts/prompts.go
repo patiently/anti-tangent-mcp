@@ -408,6 +408,20 @@ func (in PostInput) TestLedgerFence() string {
 	return fence(parts...)
 }
 
+// EvidencePointerFence returns one delimiter safe for the evidence pointer
+// blocks: it is longer than any backtick run in a value either block renders,
+// measured after the one-line collapse the template applies.
+func (in PostInput) EvidencePointerFence() string {
+	parts := make([]string, 0, len(in.EvidencePlan)+2*len(in.EvidencePointers))
+	for _, r := range in.EvidencePlan {
+		parts = append(parts, oneLine(r.Pointer))
+	}
+	for _, p := range in.EvidencePointers {
+		parts = append(parts, oneLine(p.Criterion), oneLine(p.Where))
+	}
+	return fence(parts...)
+}
+
 func RenderPost(in PostInput) (Output, error) {
 	if in.ContextFilesNonce == "" {
 		nonce, err := DeriveContextFilesNonce(in.ContextFiles)

@@ -56,6 +56,7 @@ func TestRenderPre(t *testing.T) {
 func TestRenderPre_DispatchTier(t *testing.T) {
 	for _, tc := range []struct{ tier, golden string }{
 		{"cheap", "pre_tier_cheap"},
+		{"standard", "pre_tier_standard"},
 		{"frontier", "pre_tier_frontier"},
 	} {
 		t.Run(tc.tier, func(t *testing.T) {
@@ -2033,6 +2034,10 @@ func TestPostFencesOutrunTheirOwnContent(t *testing.T) {
 		"file path":     {Spec: session.TaskSpec{Title: "t"}, Summary: "s", Files: []File{{Path: "/a" + payload + ".go", Content: "x"}}},
 		"final_diff":    {Spec: session.TaskSpec{Title: "t"}, Summary: "s", FinalDiff: payload},
 		"test_evidence": {Spec: session.TaskSpec{Title: "t"}, Summary: "s", TestEvidence: payload},
+		"planned ac_evidence": {Spec: session.TaskSpec{Title: "t"}, Summary: "s",
+			EvidencePlan: []EvidencePlanRow{{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 1, Evidence: "e"}, Pointer: payload}}},
+		"unplanned ac_evidence": {Spec: session.TaskSpec{Title: "t"}, Summary: "s",
+			EvidencePointers: []EvidencePointer{{CriterionIndex: 1, Where: payload}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, err := RenderPost(in)

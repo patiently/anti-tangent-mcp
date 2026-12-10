@@ -55,6 +55,10 @@ HIGH RISK model pin; record the reason for any escalation.
 
 ### Which tier an implementer earns
 
+Needs anti-tangent-mcp 0.33.0 or later: an older server rejects the
+`dispatch_tier` and `ac_evidence` arguments this section and the §4.2 clause
+pass.
+
 Pick the implementer's tier before dispatch, map it to a model (in the
 sandbox: cheap Haiku, standard Sonnet, frontier Opus), and put
 `dispatch_tier: <tier>` in the brief:

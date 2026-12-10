@@ -295,6 +295,13 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 			h.deps.Sessions.SetImplementerModel(sess.ID, model)
 		}
 		env.EvidencePlan = normalizeEvidencePlan(*rawPlan, spec.AcceptanceCriteria)
+		if len(env.EvidencePlan) < len(*rawPlan) || (len(env.EvidencePlan) == 0 && len(spec.AcceptanceCriteria) > 0) {
+			slog.Warn("validate_task_spec: evidence plan degraded",
+				slog.String("tool", "validate_task_spec"),
+				slog.Int("plan_entries_returned", len(*rawPlan)),
+				slog.Int("plan_entries_kept", len(env.EvidencePlan)),
+				slog.Int("acceptance_criteria", len(spec.AcceptanceCriteria)))
+		}
 		h.deps.Sessions.SetDispatch(sess.ID, inputs.DispatchTier, env.EvidencePlan)
 		h.deps.Sessions.RecordIssuedIDs(sess.ID, envelopeIDs(env))
 		// Re-fetch so LastAccessed reflects the final mutation.
