@@ -307,7 +307,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 
 	if env.SessionID != "" {
-		h.recordTaskSpecRow(&env, planRunID, taskRef, attachedByTitle, inputs.DispatchTier)
+		h.recordTaskSpecRow(&env, planRunID, taskRef, attachedByTitle)
 	}
 
 	h.recordStat(statParams{

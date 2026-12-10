@@ -66,6 +66,18 @@ func ParsePre(raw []byte) (Result, EvidencePlan, error) {
 	return r, decodeEvidencePlan(plan), nil
 }
 
+// rawPlanEntry is one evidence_plan item as the reviewer sent it; a nil field
+// was absent.
+type rawPlanEntry struct {
+	CriterionIndex *int    `json:"criterion_index"`
+	Evidence       *string `json:"evidence"`
+	ProvableByDiff *bool   `json:"provable_by_diff"`
+}
+
+func (e rawPlanEntry) complete() bool {
+	return e.CriterionIndex != nil && e.Evidence != nil && e.ProvableByDiff != nil
+}
+
 func decodeEvidencePlan(raw json.RawMessage) EvidencePlan {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
@@ -73,13 +85,8 @@ func decodeEvidencePlan(raw json.RawMessage) EvidencePlan {
 	}
 	var out EvidencePlan
 	for _, item := range items {
-		var e struct {
-			CriterionIndex *int    `json:"criterion_index"`
-			Evidence       *string `json:"evidence"`
-			ProvableByDiff *bool   `json:"provable_by_diff"`
-		}
-		if err := json.Unmarshal(item, &e); err != nil ||
-			e.CriterionIndex == nil || e.Evidence == nil || e.ProvableByDiff == nil {
+		var e rawPlanEntry
+		if json.Unmarshal(item, &e) != nil || !e.complete() {
 			out.Malformed++
 			continue
 		}

@@ -374,8 +374,12 @@ func withRateDigest(update func(*planrun.TaskRow), rd *ratedigest.Digest) func(*
 // session's own row. Both count one attempt and log the call, so the two kinds
 // of run are counted alike. The row takes the session's dispatch tier, empty
 // included, so it never shows the tier of an earlier session on the same task.
-func (h *handlers) recordTaskSpecRow(env *Envelope, planRunID string, taskRef planrun.TaskRef, attachedByTitle bool, tier string) {
+func (h *handlers) recordTaskSpecRow(env *Envelope, planRunID string, taskRef planrun.TaskRef, attachedByTitle bool) {
 	call := callFromEnvelope("validate_task_spec", *env)
+	var tier string
+	if sess, ok := h.deps.Sessions.Get(env.SessionID); ok {
+		tier = sess.DispatchTier
+	}
 	if planRunID == "" {
 		h.recordSessionRow(env.SessionID, func(row *planrun.TaskRow) {
 			row.PreVerdict = env.Verdict
