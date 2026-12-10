@@ -43,8 +43,10 @@ Everything extends paths that already exist. There are no new tools and no new p
 
 1. **Evidence plan (`validate_task_spec`).**
    - `pre.tmpl` gains a section asking the reviewer for one `evidence_plan` entry per acceptance
-     criterion, shaped `{criterion, evidence, provable_by_diff}`.
-     - `criterion` is the criterion verbatim.
+     criterion, shaped `{criterion_index, evidence, provable_by_diff}`.
+     - `criterion_index` is the criterion's 1-based position in `acceptance_criteria`, as the
+       prompt numbers them. Criteria are identified by index, not text, because acceptance
+       criteria have no length cap and a long one cannot be matched against a capped field.
      - `evidence` names what completion will accept, for example "a test that fails when X breaks,
        with its run output in `test_evidence`".
      - `provable_by_diff` is `false` when no diff or test output can show the criterion. Each such
@@ -52,16 +54,40 @@ Everything extends paths that already exist. There are no new tools and no new p
        Verification, or names the command output that would prove it (for example
        `git log -1 --format=%B`).
    - The spec review moves from the shared `internal/verdict/schema.json` to a new
-     `internal/verdict/pre_schema.json`: the same required fields plus an optional `evidence_plan`
-     array. `check_progress` and `validate_completion` keep `schema.json`.
+     `internal/verdict/pre_schema.json`: the same fields as `schema.json` plus an `evidence_plan`
+     array. Because the OpenAI provider sends schemas with `strict: true`, and
+     `schema_invariants_test.go` requires every object's `required` to equal its `properties`,
+     `evidence_plan` is **required** in the schema (the reviewer may send `[]`), and each entry
+     requires all three fields with `additionalProperties: false`. `check_progress` and
+     `validate_completion` keep `schema.json`. `pre_schema.json` joins `reviewerSchemas()` in the
+     invariants test.
+   - Parsing: a new `verdict.PreSchema()` and `verdict.ParsePre`. `ParsePre` decodes
+     `evidence_plan` as `json.RawMessage` and the rest exactly as `verdict.Parse` does. An absent
+     `evidence_plan` (non-strict providers), a wrong-typed one, or individual bad entries never fail
+     the parse: bad entries are dropped. The shared `review()` in `handlers.go`, which today
+     hardcodes `verdict.Schema()` and `verdict.Parse`, takes the schema and the parse function as
+     parameters (or the spec review gets its own variant), so only `validate_task_spec` uses the
+     new pair. Partial-response recovery (`recoverPartialFindings`) recovers findings only; a
+     truncated spec review creates no session, so its plan is never stored.
+   - Plan entry normalization, in order: drop entries whose `criterion_index` is out of range;
+     for duplicate indexes keep the first; trim `evidence` and drop entries where it is empty;
+     truncate `evidence` to 500 runes.
    - The server stores the plan on the session (`Session.EvidencePlan`) and returns it in a new
-     envelope field, `evidence_plan`. Like `implementation_guidance`, the field is not part of the
-     summary block.
+     envelope field, `evidence_plan`, whose entries are
+     `{criterion_index, criterion, evidence, provable_by_diff}`; the server fills `criterion` with
+     the criterion's text from the spec. Like `implementation_guidance`, the field is not part of
+     the summary block.
 2. **`ac_evidence` (`validate_completion`).**
-   - A new optional argument: a list of `{criterion, where}`. `where` points at the evidence, for
+   - A new optional argument: a list of `{criterion_index, where}`. `criterion_index` is the
+     criterion's 1-based position, as in `evidence_plan`. `where` points at the evidence, for
      example "`TestFoo` in the diff at `pkg/x_test.go`; its run is in `test_evidence`".
-   - It is caller-attested and capped like the other list arguments: at most 50 entries, each
-     field at most 500 characters, no control characters.
+   - It is caller-attested. No existing list validator has these caps, so a new
+     `normalizeACEvidence` does it: trim `where`; drop entries with an empty `where`; reject the
+     call (a Go error, as for an invalid `phase`) when there are more than 50 entries, a `where`
+     longer than 500 runes, a `criterion_index` below 1, or a `where` carrying a character the
+     test ledger's `forgesLedgerLine` predicate rejects (control, format or line-separator
+     characters). For duplicate indexes the first entry wins. Like `finding_responses`,
+     `ac_evidence` does not count toward the completion payload cap.
 3. **Binding rule (`post.tmpl`).** A new "Evidence plan (binding)" section renders the session's
    plan, with each criterion's `ac_evidence` pointer beside it.
    - When the kind of evidence the plan names for a criterion is present, and its pointer (if
@@ -69,9 +95,21 @@ Everything extends paths that already exist. There are no new tools and no new p
    - The reviewer may still raise `correctness`, `test_adequacy`, `missing_acceptance_criterion`
      or any other category for it.
    - A pointer that does not resolve draws a major `insufficient_evidence` that quotes the pointer.
+   - Rendering cases, each with its own golden file:
+     - **plan stored:** the binding section, each entry with its matched pointer (or "no
+       pointer");
+     - **session with acceptance criteria, empty plan, pointers given:** no binding section; the
+       matched pointers render under a non-binding "Evidence pointers (caller-attested)" heading;
+     - **lightweight call (no session, so no criteria), pointers given:** every pointer renders
+       under an "Evidence pointers (unbound)" heading, and no `ac_evidence_unmatched` finding is
+       raised, since a lightweight call has no criteria to match;
+     - **no plan and no pointers:** no new section; byte-identical to `v0.32.0`.
 4. **Tier.**
    - A new optional argument on `validate_task_spec`, `dispatch_tier`, takes `cheap`, `standard`
-     or `frontier`. It is stored on the session (`Session.DispatchTier`).
+     or `frontier`, trimmed and lower-cased first. Any other non-empty value is rejected with a Go
+     error, as an invalid `phase` is (`task_spec_input.go`). (This deliberately differs from
+     `task_kind`, whose unknown values are dropped with a note.) It is stored on the session
+     (`Session.DispatchTier`).
    - When the tier is `cheap` or `standard`, `pre.tmpl` renders the tier rule (component 5). The
      reviewer may raise `category: other`, `criterion: tier_underprovisioned`, `severity: major`
      when the spec needs a higher tier, naming the tier it needs.
@@ -82,8 +120,16 @@ Everything extends paths that already exist. There are no new tools and no new p
      - at least one escalating finding's category is not in `submissionDefectCategories`;
      - the session's tier is `cheap` (redispatch to `standard`) or `standard` (redispatch to
        `frontier`).
+   - `escalate` is set only when the reviewer raises a critical or major finding again after
+     the implementer answered it in `finding_responses` (`markRepeats`); a finding repeated
+     without an answer does not escalate. An **escalating finding** is a finding of this call,
+     critical or major, whose `RepeatOf` is one of the IDs `markRepeats` returned; its category
+     is the one checked against `submissionDefectCategories`.
    - The stop prefix replaces the existing escalation prefix for that response. With tier
      `frontier`, or no tier, escalation behaves as it does today.
+   - When set, `redispatch_tier` is also printed in `summary_block` as a
+     `redispatch_tier: <tier>` line beside the existing `escalate: true` line, because the
+     controller reads only the summary block.
 5. **Protocol text.**
    - **`controller.md`** gets a "Which tier an implementer earns" section beside "Which tier a
      review earns", and a redispatch step. The tier rule:
@@ -100,14 +146,31 @@ Everything extends paths that already exist. There are no new tools and no new p
      - read `evidence_plan`;
      - pass `ac_evidence`;
      - stop and report on `tier_underprovisioned` or `redispatch_tier`.
+   - **Byte budget.** Both parts are at the CI cap today (`controller.md` 15,984 bytes,
+     `implementer.md` 15,990; CI fails at 16,000), so each addition is paid for by a named cut:
+     - `controller.md`: the "Completion guard (optional, `anti-tangent-guard` plugin)" block
+       (about 3,800 bytes, operator setup rather than controller procedure) moves to a new
+       `docs/team-setup/completion-guard.md`, leaving a one-line pointer. The tier section and
+       redispatch step then fit beside "Which tier a review earns".
+     - `implementer.md`: the "CodeScene MCP companion" section's "Enforcement is prompt-level…"
+       paragraph (about 780 bytes) is replaced by a one-line pointer to `core.md`, which already
+       documents `codescene_not_run` and `codescene_skipped`. The §4.2 additions must fit in
+       what that frees, so keep them to about 600 bytes.
    - Both parts stay under 16,000 bytes, and `plugin/anti-tangent-protocol/protocol/` is resynced.
+   - `scripts/check-protocol-docs.sh` gains checks for the new text: the "Which tier an
+     implementer earns" heading appears exactly once across `docs/protocol/*.md`, and the §4.2
+     fenced clause in `implementer.md` contains `dispatch_tier`, `evidence_plan`, `ac_evidence`,
+     `tier_underprovisioned` and `redispatch_tier`.
 6. **Stats.**
-   - `dispatch_tier` is recorded on `validate_task_spec` and `validate_completion` stats events and
-     on the run row.
+   - `dispatch_tier` is recorded on `validate_task_spec` and `validate_completion` stats events
+     (`internal/stats/event.go`) and on the run row, as
+     `scorecard.TaskSnapshot.DispatchTier` (`json:"dispatch_tier,omitempty"`), beside
+     `ImplementerModel`.
    - The `validate_task_spec` event also records `evidence_plan_entries` and
      `not_provable_by_diff`.
-   - All three are omitted when empty.
-   - `tier_underprovisioned` and `ac_evidence_unmatched` join the counted criteria.
+   - All three are omitted when empty or zero (`omitempty`, like the event's other optional
+     counts).
+   - `tier_underprovisioned` and `ac_evidence_unmatched` join `scorecard.countedCriteria`.
 
 ### Data flow
 
@@ -116,7 +179,7 @@ Everything extends paths that already exist. There are no new tools and no new p
 2. `validate_task_spec(…, dispatch_tier)`:
    1. renders `pre.tmpl`, with the tier section only for `cheap` and `standard`;
    2. calls the reviewer with `pre_schema.json`;
-   3. parses `findings` and `evidence_plan`;
+   3. parses `findings` and `evidence_plan` with `verdict.ParsePre`;
    4. stores the plan and the tier on the session;
    5. returns `evidence_plan` in the envelope.
 
@@ -130,15 +193,17 @@ Everything extends paths that already exist. There are no new tools and no new p
 
 | Situation | Behaviour |
 |---|---|
-| Reviewer omits `evidence_plan` or sends it malformed | The response still parses and invalid entries are dropped. With no plan, the binding section is not rendered. No finding; stats show `evidence_plan_entries: 0`. |
-| A plan entry's `criterion` matches no acceptance criterion (trimmed, exact) | The entry is dropped. |
-| Plan entry text longer than 500 characters | Truncated to 500 characters. |
-| `dispatch_tier` not one of `cheap`, `standard`, `frontier` | The call is rejected with a validation error, as an invalid `task_kind` is. |
+| Reviewer omits `evidence_plan`, sends `[]`, or sends it malformed | The response still parses (`ParsePre`) and invalid entries are dropped. With no plan, the binding section is not rendered. No finding; `evidence_plan_entries` is omitted from the stats event. |
+| A plan entry's `criterion_index` is out of range | The entry is dropped. |
+| Two plan entries share a `criterion_index` | The first is kept. |
+| Plan entry `evidence` longer than 500 runes | Truncated to 500 runes. |
+| `dispatch_tier` not one of `cheap`, `standard`, `frontier` (after trim and lower-case) | The call is rejected with a Go error, as an invalid `phase` is. |
 | `dispatch_tier` absent | No tier section, no `tier_underprovisioned`, today's escalation. |
-| `ac_evidence` over its caps or carrying control characters | The call is rejected, using the existing list-argument validator. |
-| `ac_evidence` entry naming no acceptance criterion | Left out of the prompt. One aggregated minor finding per call (`category: other`, `criterion: ac_evidence_unmatched`) lists them. It is appended after `FinalizeVerdict`, so it cannot trigger `noise_cluster`. |
+| `ac_evidence` over its caps, `criterion_index` below 1, or carrying control, format or line-separator characters | The call is rejected with a Go error from `normalizeACEvidence`. |
+| `ac_evidence` entry whose `criterion_index` exceeds the session's acceptance-criteria count | Left out of the prompt. One aggregated minor finding per call (`category: other`, `criterion: ac_evidence_unmatched`) lists them. It is appended after `FinalizeVerdict`, so it cannot trigger `noise_cluster` or change the verdict. |
 | Plan present, no `ac_evidence` | The binding still applies. The reviewer checks the plan's evidence kinds against what was submitted. |
-| Lightweight completion (no session) | No plan and no tier. Pointers are shown as unbound hints. |
+| Session with acceptance criteria but an empty plan, pointers given | No binding section; matched pointers render under "Evidence pointers (caller-attested)". |
+| Lightweight completion (no session) | No plan and no tier. Every pointer renders under "Evidence pointers (unbound)"; no `ac_evidence_unmatched` finding. |
 | Controller ruling on a finding | Unchanged. A ruling waives as today; the plan does not override it. |
 | `validate_task_spec` called again | A new session with its own plan and tier. |
 | Truncated spec review | No session is created (as today), so nothing is stored. |
@@ -159,23 +224,31 @@ All tests run under `go test -race ./...` without network access.
 
 - **Golden files:**
   - `pre.tmpl`: without `dispatch_tier`; with `cheap`; with `frontier` (no tier section).
-  - `post.tmpl`: with a plan and `ac_evidence`; with a plan and no pointers; with neither
-    (byte-identical to the current output).
-- **Schema:** `pre_schema.json` accepts responses with and without `evidence_plan`, and the schema
-  invariants test covers it.
-- **`validate_task_spec` handler**, against a fake reviewer: the plan is stored and returned;
-  unknown-criterion entries are dropped; a malformed plan is ignored; an invalid `dispatch_tier` is
-  rejected; a `tier_underprovisioned` major fails the verdict.
-- **`validate_completion` handler:** the plan and pointers reach the rendered prompt; unmatched
+  - `post.tmpl`: with a plan and `ac_evidence`; with a plan and no pointers; with criteria, an
+    empty plan and pointers (caller-attested heading); lightweight with pointers (unbound
+    heading); with neither (byte-identical to the current output).
+- **Schema and parser:** `pre_schema.json` passes the strict-mode invariants test (it is in
+  `reviewerSchemas()`), with `evidence_plan` in `required`. `ParsePre` accepts a response with
+  `evidence_plan` absent, `[]`, wrong-typed, or with bad entries, and drops the bad entries.
+- **`validate_task_spec` handler**, against a fake reviewer: the plan is stored and returned with
+  `criterion` filled from the spec; out-of-range and duplicate-index entries are dropped; a
+  malformed plan is ignored; an invalid `dispatch_tier` is rejected; a `tier_underprovisioned`
+  major yields `warn` and is stored in `PreFindings`.
+- **`validate_completion` handler:** the plan and pointers reach the rendered prompt; out-of-range
   pointers produce exactly one `ac_evidence_unmatched` finding without changing a pass verdict;
-  caps are enforced; a lightweight call shows pointers unbound.
-- **Escalation table** (tier × kind of repeat):
-  - cheap with a repeated correctness major → `redispatch_tier: standard`;
+  caps and the character check are enforced; a lightweight call shows pointers unbound and raises
+  no `ac_evidence_unmatched`.
+- **Escalation table** (tier × kind of escalating finding; each row is a major the implementer
+  answered in `finding_responses` and the reviewer raised again):
+  - cheap with an escalating correctness major → `redispatch_tier: standard`, and the summary
+    block prints `redispatch_tier: standard`;
   - standard → `frontier`;
-  - frontier, or no tier → today's message;
-  - a repeat that is only a submission defect never sets `redispatch_tier`.
-- **Stats:** the new fields appear when set and are omitted when empty.
-- **Protocol:** the size and bundle-identity CI checks pass.
+  - frontier, or no tier → today's message, no `redispatch_tier`;
+  - escalating findings that are only submission defects never set `redispatch_tier`.
+- **Stats:** the new fields appear when set and are omitted when empty or zero;
+  `scorecard.TaskSnapshot.DispatchTier` round-trips; the two new criteria are counted.
+- **Protocol:** the size, bundle-identity and `check-protocol-docs.sh` checks pass, including the
+  new heading and §4.2 term checks.
 
 **Replay check before release** (paid and optional, run by the maintainer; not an acceptance
 criterion):
@@ -212,7 +285,7 @@ acceptance criteria, because tests cannot produce them.
 - **The tier is chosen by the controller.** `validate_task_spec` runs after dispatch, and the
   sandbox gate needs the implementer's own call, so it cannot pick the model. A new pre-dispatch
   tool was rejected as one more tool for a rule the controller can apply from the protocol.
-- **Escalate on a repeated major, not the first.** Most first calls carry a major today, so
+- **Escalate on an answered-and-repeated major (`escalate`), not the first.** Most first calls carry a major today, so
   escalating on the first would send most cheap tasks straight back up a tier.
 - **Staged default.** The data showing cheaper models are safe is confounded, and outcomes are
   recorded for only 40% of primary sessions. Only fix rounds, which their pull request reviews
@@ -226,54 +299,68 @@ escalates and records, with frontier kept as the default.
 
 **Acceptance criteria:**
 
-- `validate_task_spec` reviews with `internal/verdict/pre_schema.json`, which allows an optional
-  `evidence_plan` array of `{criterion, evidence, provable_by_diff}`. A reviewer response without
-  `evidence_plan` still parses.
+- `validate_task_spec` reviews with `internal/verdict/pre_schema.json`, which has an
+  `evidence_plan` array of `{criterion_index, evidence, provable_by_diff}`, listed in `required`
+  so the schema passes the OpenAI strict-mode invariants test, and is parsed by
+  `verdict.ParsePre`. A reviewer response with `evidence_plan` absent, `[]` or malformed still
+  parses. `check_progress` and `validate_completion` keep `schema.json`.
 - `pre.tmpl` asks for one `evidence_plan` entry per acceptance criterion, and for a minor
   `ambiguous_spec` finding for each criterion it marks `provable_by_diff: false`. Golden files
   cover it.
-- The `validate_task_spec` envelope returns the valid plan entries as `evidence_plan` and stores
-  them on the session.
-  - Entries whose `criterion` matches no acceptance criterion (trimmed, exact) are dropped.
-  - Entry text is truncated to 500 characters.
+- The `validate_task_spec` envelope returns the valid plan entries as `evidence_plan` (each with
+  `criterion` filled from the spec) and stores them on the session.
+  - Entries whose `criterion_index` is out of range are dropped; for a duplicated index the first
+    is kept.
+  - `evidence` is truncated to 500 runes.
   - A malformed plan does not fail the call.
   - `evidence_plan` is not part of the summary block.
-- `validate_completion` accepts an optional `ac_evidence` list of `{criterion, where}`: at most 50
-  entries, each field at most 500 characters, no control characters. A call over a cap, or
-  carrying a control character, is rejected.
+- `validate_completion` accepts an optional `ac_evidence` list of `{criterion_index, where}`: at
+  most 50 entries, `where` at most 500 runes, `criterion_index` at least 1, and no control, format
+  or line-separator characters. A call that breaks any of these is rejected with an error.
 - With a stored plan, `post.tmpl` renders an "Evidence plan (binding)" section. It lists each
   plan entry with its matching `ac_evidence` pointer and instructs the reviewer as follows:
   - Do not raise `insufficient_evidence` for a criterion whose planned evidence is present.
   - Raise a major `insufficient_evidence` quoting any pointer that does not resolve.
   - Other categories remain open.
 
-  With no plan and no `ac_evidence`, the rendered prompt is byte-identical to `v0.32.0`'s for the
-  same input. Golden files cover all three cases.
-- `ac_evidence` entries naming no acceptance criterion are left out of the prompt. They produce
-  exactly one minor finding per call (`category: other`, `criterion: ac_evidence_unmatched`), added
-  after `FinalizeVerdict`, so it does not change the verdict.
-- `validate_task_spec` accepts an optional `dispatch_tier` of `cheap`, `standard` or `frontier`,
-  rejects any other value with a validation error, and stores it on the session.
+  A session with criteria but an empty plan renders matched pointers under a non-binding
+  "Evidence pointers (caller-attested)" heading; a lightweight call renders every pointer under
+  "Evidence pointers (unbound)". With no plan and no `ac_evidence`, the rendered prompt is
+  byte-identical to `v0.32.0`'s for the same input. Golden files cover all five cases.
+- On a session, `ac_evidence` entries whose `criterion_index` exceeds the acceptance-criteria
+  count are left out of the prompt. They produce exactly one minor finding per call
+  (`category: other`, `criterion: ac_evidence_unmatched`), added after `FinalizeVerdict`, so it
+  does not change the verdict. A lightweight call never produces it.
+- `validate_task_spec` accepts an optional `dispatch_tier` of `cheap`, `standard` or `frontier`
+  (trimmed, lower-cased), rejects any other non-empty value with an error, and stores it on the
+  session.
 - For `cheap` and `standard`, `pre.tmpl` renders the tier rule and allows a major `category: other`,
   `criterion: tier_underprovisioned` finding. For `frontier` or no tier, the section is absent.
   Golden files cover it.
 - `validate_completion` sets `redispatch_tier` and prefixes `next_action` with the stop instruction
-  exactly when `escalate` is set, at least one escalating finding's category is outside
+  exactly when `escalate` is set, at least one escalating finding (a critical or major of this
+  call whose `RepeatOf` is in `markRepeats`'s result) has a category outside
   `submissionDefectCategories`, and the session's tier is `cheap` (→ `standard`) or `standard`
-  (→ `frontier`). Otherwise escalation output is unchanged. A table-driven test covers each tier
-  with a code repeat and with a submission-defect-only repeat.
+  (→ `frontier`); `summary_block` then prints `redispatch_tier: <tier>`. Otherwise escalation
+  output is unchanged. A table-driven test covers each tier with an answered-and-repeated code
+  major and with an answered-and-repeated submission-defect-only major.
 - Stats events for `validate_task_spec` and `validate_completion` carry `dispatch_tier`. The
-  `validate_task_spec` event also carries `evidence_plan_entries` and `not_provable_by_diff`. The
-  run row carries `dispatch_tier`. Each is omitted when empty. `tier_underprovisioned` and
-  `ac_evidence_unmatched` are counted criteria.
+  `validate_task_spec` event also carries `evidence_plan_entries` and `not_provable_by_diff`.
+  `scorecard.TaskSnapshot` carries `dispatch_tier`. Each is omitted when empty or zero.
+  `tier_underprovisioned` and `ac_evidence_unmatched` are in `scorecard.countedCriteria`.
 - `docs/protocol/controller.md` has a "Which tier an implementer earns" section with the rule in
   this spec (cheap for fix rounds with at most 4 criteria that are not COMPLEX; frontier otherwise;
-  standard defined but not yet assigned) and a redispatch step.
+  standard defined but not yet assigned) and a redispatch step. Its "Completion guard" block moves
+  to `docs/team-setup/completion-guard.md`, leaving a one-line pointer.
 - `docs/protocol/implementer.md` §4.2 tells the implementer to pass `dispatch_tier`, read
   `evidence_plan`, pass `ac_evidence`, and stop and report on `tier_underprovisioned` or
-  `redispatch_tier`.
-- Every `docs/protocol/` part stays under 16,000 bytes, and `plugin/anti-tangent-protocol/protocol/`
-  is identical to `docs/protocol/`.
+  `redispatch_tier`. The CodeScene companion's enforcement paragraph becomes a one-line pointer
+  to `core.md`.
+- `scripts/check-protocol-docs.sh` checks that the "Which tier an implementer earns" heading
+  appears exactly once across `docs/protocol/*.md` and that the §4.2 fenced clause contains
+  `dispatch_tier`, `evidence_plan`, `ac_evidence`, `tier_underprovisioned` and `redispatch_tier`.
+- Every `docs/protocol/` part stays under 16,000 bytes, `plugin/anti-tangent-protocol/protocol/`
+  is identical to `docs/protocol/`, and `scripts/check-protocol-docs.sh` passes.
 - `CHANGELOG.md` has a `## [0.33.0]` entry describing these changes.
 - `go test -race ./...` passes.
 
