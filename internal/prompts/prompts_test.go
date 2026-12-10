@@ -53,6 +53,19 @@ func TestRenderPre(t *testing.T) {
 	golden(t, "pre_basic", out.System+"\n---USER---\n"+out.User)
 }
 
+func TestRenderPre_DispatchTier(t *testing.T) {
+	for _, tc := range []struct{ tier, golden string }{
+		{"cheap", "pre_tier_cheap"},
+		{"frontier", "pre_tier_frontier"},
+	} {
+		t.Run(tc.tier, func(t *testing.T) {
+			out, err := RenderPre(PreInput{Spec: sampleSpec(), DispatchTier: tc.tier})
+			require.NoError(t, err)
+			golden(t, tc.golden, out.System+"\n---USER---\n"+out.User)
+		})
+	}
+}
+
 func TestRenderPre_WithProjectKnowledge(t *testing.T) {
 	in := PreInput{
 		Spec:             sampleSpec(),
@@ -193,6 +206,48 @@ func TestRenderPost(t *testing.T) {
 	})
 	require.NoError(t, err)
 	golden(t, "post_basic", out.System+"\n---USER---\n"+out.User)
+}
+
+// TestRenderPost_EvidencePlan covers the four evidence renderings; the fifth,
+// no plan and no pointers, is post_basic, which predates them.
+func TestRenderPost_EvidencePlan(t *testing.T) {
+	plan := []EvidencePlanRow{
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 1, Criterion: "Returns 200 OK with body \"ok\"", Evidence: "a test asserting status and body, with its run in test_evidence", ProvableByDiff: true}},
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "Responds in under 50ms p95", Evidence: "benchmark output in test_evidence", ProvableByDiff: false}},
+	}
+	withPointer := append([]EvidencePlanRow(nil), plan...)
+	withPointer[0].Pointer = "TestHealthReturns200 in handlers/health_test.go"
+	pointers := []EvidencePointer{{CriterionIndex: 2, Criterion: "Responds in under 50ms p95", Where: "BenchmarkHealth output in test_evidence"}}
+	cases := []struct {
+		name string
+		in   func(*PostInput)
+	}{
+		{"post_evidence_plan_with_pointers", func(in *PostInput) { in.EvidencePlan = withPointer }},
+		{"post_evidence_plan_no_pointers", func(in *PostInput) { in.EvidencePlan = plan }},
+		{"post_evidence_pointers_caller_attested", func(in *PostInput) { in.EvidencePointers = pointers }},
+		{"post_evidence_pointers_unbound", func(in *PostInput) {
+			in.Spec = session.TaskSpec{Title: "(lightweight task)", Goal: in.Summary}
+			in.EvidencePointers = []EvidencePointer{{CriterionIndex: 2, Where: "BenchmarkHealth output in test_evidence"}}
+			in.EvidencePointersUnbound = true
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := PostInput{
+				Spec:    sampleSpec(),
+				Summary: "Added Gin handler at /healthz returning \"ok\".",
+				Files: []File{{
+					Path:    "handlers/health.go",
+					Content: "package handlers\nfunc Health(c *gin.Context) { c.String(200, \"ok\") }\n",
+				}},
+				TestEvidence: "PASS: TestHealthReturns200",
+			}
+			tc.in(&in)
+			out, err := RenderPost(in)
+			require.NoError(t, err)
+			golden(t, tc.name, out.System+"\n---USER---\n"+out.User)
+		})
+	}
 }
 
 func TestRenderPost_WithContextFiles_Golden(t *testing.T) {

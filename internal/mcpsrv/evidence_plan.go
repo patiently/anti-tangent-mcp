@@ -1,0 +1,200 @@
+package mcpsrv
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/patiently/anti-tangent-mcp/internal/prompts"
+	"github.com/patiently/anti-tangent-mcp/internal/session"
+	"github.com/patiently/anti-tangent-mcp/internal/verdict"
+)
+
+const (
+	maxPlanEvidenceRunes = 500
+	maxACEvidenceEntries = 50
+	maxACEvidenceRunes   = 500
+	acEvidenceUnmatched  = "ac_evidence_unmatched"
+)
+
+// nextTier is the tier a task escalates to from each tier below frontier.
+var nextTier = map[string]string{"cheap": "standard", "standard": "frontier"}
+
+// normalizeDispatchTier trims and lower-cases tier. Unlike task_kind, an
+// unknown value is an argument error: a tier the server cannot place would
+// silently turn off the tier rule and escalation.
+func normalizeDispatchTier(tier string) (string, error) {
+	tier = strings.ToLower(strings.TrimSpace(tier))
+	switch tier {
+	case "", "cheap", "standard", "frontier":
+		return tier, nil
+	default:
+		return "", errors.New(`dispatch_tier must be "cheap", "standard" or "frontier"`)
+	}
+}
+
+// normalizeEvidencePlan keeps the reviewer's plan entries that name a criterion
+// of criteria, the first entry for each index, with evidence trimmed, non-empty
+// and cut to maxPlanEvidenceRunes, and fills each entry's criterion text.
+func normalizeEvidencePlan(in []verdict.EvidencePlanEntry, criteria []string) []verdict.EvidencePlanEntry {
+	seen := map[int]bool{}
+	var out []verdict.EvidencePlanEntry
+	for _, e := range in {
+		if e.CriterionIndex < 1 || e.CriterionIndex > len(criteria) || seen[e.CriterionIndex] {
+			continue
+		}
+		seen[e.CriterionIndex] = true
+		e.Evidence = strings.TrimSpace(e.Evidence)
+		if e.Evidence == "" {
+			continue
+		}
+		if utf8.RuneCountInString(e.Evidence) > maxPlanEvidenceRunes {
+			e.Evidence = string([]rune(e.Evidence)[:maxPlanEvidenceRunes])
+		}
+		e.Criterion = criteria[e.CriterionIndex-1]
+		out = append(out, e)
+	}
+	return out
+}
+
+// notProvableByDiff counts the plan entries no diff or test output can show.
+func notProvableByDiff(plan []verdict.EvidencePlanEntry) int {
+	n := 0
+	for _, e := range plan {
+		if !e.ProvableByDiff {
+			n++
+		}
+	}
+	return n
+}
+
+// ACEvidenceArg is one validate_completion pointer to the evidence for an
+// acceptance criterion.
+type ACEvidenceArg struct {
+	CriterionIndex int    `json:"criterion_index" jsonschema:"The criterion's 1-based position in acceptance_criteria, as in validate_task_spec's evidence_plan. At least 1."`
+	Where          string `json:"where" jsonschema:"Where the evidence for the criterion is, such as a test name and its path in the diff, or the test_evidence run. At most 500 characters, with no control, format or line-separator character."`
+}
+
+// normalizeACEvidence trims each pointer, drops one with an empty where, and
+// keeps the first pointer for each index. Too many entries, an index below 1,
+// or a where that is too long or could break out of its prompt line is an
+// argument error.
+func normalizeACEvidence(in []ACEvidenceArg) ([]ACEvidenceArg, error) {
+	if len(in) > maxACEvidenceEntries {
+		return nil, fmt.Errorf("ac_evidence has %d entries; at most %d are accepted", len(in), maxACEvidenceEntries)
+	}
+	seen := map[int]bool{}
+	var out []ACEvidenceArg
+	for i, e := range in {
+		if e.CriterionIndex < 1 {
+			return nil, fmt.Errorf("ac_evidence[%d].criterion_index must be at least 1", i)
+		}
+		where := strings.TrimSpace(e.Where)
+		if utf8.RuneCountInString(where) > maxACEvidenceRunes || strings.IndexFunc(where, forgesLedgerLine) >= 0 {
+			return nil, fmt.Errorf("ac_evidence[%d].where must be at most %d characters with no control, format or line-separator character", i, maxACEvidenceRunes)
+		}
+		if where == "" || seen[e.CriterionIndex] {
+			continue
+		}
+		seen[e.CriterionIndex] = true
+		out = append(out, ACEvidenceArg{CriterionIndex: e.CriterionIndex, Where: where})
+	}
+	return out, nil
+}
+
+// completionEvidence is what the completion prompt shows of the evidence plan
+// and the ac_evidence pointers, and the pointer indexes no criterion has.
+type completionEvidence struct {
+	plan      []prompts.EvidencePlanRow
+	pointers  []prompts.EvidencePointer
+	unbound   bool
+	unmatched []int
+}
+
+// buildCompletionEvidence matches pointers to the session's plan and criteria.
+// A plan entry takes the pointer with its index; a pointer for a criterion the
+// plan does not cover is shown without binding; a pointer past the last
+// criterion is left out and reported. With no session there is nothing to
+// match, so every pointer is shown unbound.
+func buildCompletionEvidence(sess *session.Session, criteria []string, pointers []ACEvidenceArg) completionEvidence {
+	var ce completionEvidence
+	if sess == nil {
+		ce.unbound = true
+		for _, p := range pointers {
+			ce.pointers = append(ce.pointers, prompts.EvidencePointer{CriterionIndex: p.CriterionIndex, Where: p.Where})
+		}
+		return ce
+	}
+	where := map[int]string{}
+	for _, p := range pointers {
+		where[p.CriterionIndex] = p.Where
+	}
+	planned := map[int]bool{}
+	for _, e := range sess.EvidencePlan {
+		if e.CriterionIndex > len(criteria) {
+			continue
+		}
+		planned[e.CriterionIndex] = true
+		ce.plan = append(ce.plan, prompts.EvidencePlanRow{EvidencePlanEntry: e, Pointer: where[e.CriterionIndex]})
+	}
+	for _, p := range pointers {
+		switch {
+		case p.CriterionIndex > len(criteria):
+			ce.unmatched = append(ce.unmatched, p.CriterionIndex)
+		case !planned[p.CriterionIndex]:
+			ce.pointers = append(ce.pointers, prompts.EvidencePointer{
+				CriterionIndex: p.CriterionIndex, Criterion: criteria[p.CriterionIndex-1], Where: p.Where,
+			})
+		}
+	}
+	return ce
+}
+
+// acEvidenceUnmatchedFinding reports, in one finding, the ac_evidence pointers
+// whose index no acceptance criterion has.
+func acEvidenceUnmatchedFinding(unmatched []int, criteria int) verdict.Finding {
+	idx := make([]string, len(unmatched))
+	for i, n := range unmatched {
+		idx[i] = strconv.Itoa(n)
+	}
+	return verdict.Finding{
+		Severity:  verdict.SeverityMinor,
+		Category:  verdict.CategoryOther,
+		Criterion: acEvidenceUnmatched,
+		Evidence: fmt.Sprintf("ac_evidence criterion_index %s exceeds the task's %d acceptance criteria, so the reviewer was not shown it.",
+			strings.Join(idx, ", "), criteria),
+		Suggestion: "Number each pointer by its criterion's 1-based position in acceptance_criteria, and drop pointers that match no criterion.",
+	}
+}
+
+// redispatchTier is the tier a task should be redispatched on: set when the
+// task's tier is below frontier and one of this call's critical or major
+// findings raises again an answered finding (escalateIDs) about the code
+// rather than the submission. Otherwise empty.
+func redispatchTier(tier string, findings []verdict.Finding, escalateIDs []string) string {
+	next := nextTier[tier]
+	if next == "" || len(escalateIDs) == 0 {
+		return ""
+	}
+	escalating := map[string]bool{}
+	for _, id := range escalateIDs {
+		escalating[id] = true
+	}
+	for _, f := range findings {
+		if f.Severity != verdict.SeverityCritical && f.Severity != verdict.SeverityMajor {
+			continue
+		}
+		if escalating[f.RepeatOf] && !submissionDefectCategories[f.Category] {
+			return next
+		}
+	}
+	return ""
+}
+
+// redispatchNextAction is prefixed onto next_action in place of the
+// escalation prefix when the task needs a higher tier.
+func redispatchNextAction(tier string) string {
+	return "Stop: this task needs a higher tier. Report back and ask to be redispatched on `" + tier + "`. Then: "
+}

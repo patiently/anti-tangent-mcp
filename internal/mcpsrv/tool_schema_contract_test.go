@@ -174,6 +174,7 @@ func TestToolInputSchemas_RequiredSetsUnchanged(t *testing.T) {
 		"record_review_outcome.implementer_models[]":                     {"model", "task_index"},
 		"record_review_outcome.measurements[]":                           {"after", "before", "metric", "task_index"},
 		"validate_completion":                                            {"session_id", "summary"},
+		"validate_completion.ac_evidence[]":                              {"criterion_index", "where"},
 		"validate_completion.codescene.verdicts":                         {"degraded", "improved", "stable"},
 		"validate_completion.controller_rulings[]":                       {"finding_id", "ruling"},
 		"validate_completion.final_files[]":                              {"path"},

@@ -91,6 +91,14 @@ type Envelope struct {
 	// entry. It is a to-do list for the controller, not a list of findings: it
 	// does not count toward Verdict.
 	CodebaseReferenceChecklist []string `json:"codebase_reference_checklist,omitempty"`
+	// EvidencePlan is what validate_completion will accept as evidence for
+	// each acceptance criterion the pre-task review covered. Only
+	// validate_task_spec sets it; like ImplementationGuidance it is not part
+	// of the summary block.
+	EvidencePlan []verdict.EvidencePlanEntry `json:"evidence_plan,omitempty"`
+	// RedispatchTier is set on validate_completion when an escalation shows
+	// the task needs a higher tier than it was dispatched on.
+	RedispatchTier string `json:"redispatch_tier,omitempty"`
 }
 
 // ValidateTaskSpecArgs is the input schema for the pre-hook.
@@ -122,6 +130,7 @@ type ValidateTaskSpecArgs struct {
 	PlanKind         string   `json:"plan_kind,omitempty" jsonschema:"agent-network when the plan is agent-network work: validate_plan's plan_kind. The plan run's value wins, as for task_kind."`
 	BoundaryRules    []string `json:"boundary_rules,omitempty" jsonschema:"Your project's rules for what code may do with reply and user text. A spec, and later a change, that does what a rule forbids draws boundary_violation. Left out on a call that attaches to a plan run, the run's rules apply. Stored on the session for check_progress and validate_completion. At most 20 entries of at most 1000 characters each."`
 	ImplementerModel string   `json:"implementer_model,omitempty" jsonschema:"Your exact model ID, as the host reports it (for example claude-sonnet-5-5). Used only to group statistics by implementer model. At most 100 characters, no control character."`
+	DispatchTier     string   `json:"dispatch_tier,omitempty" jsonschema:"The tier your controller dispatched you on: cheap, standard or frontier. Below frontier the review checks the spec against the tier rule, and validate_completion asks for a redispatch when an escalation shows the task needs a higher tier. Any other value is rejected."`
 }
 
 type handlers struct {
@@ -205,6 +214,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 				Spec:             spec,
 				ProjectKnowledge: inputs.ProjectKnowledge,
 				ContextFiles:     toPromptContextFiles(contextFiles),
+				DispatchTier:     inputs.DispatchTier,
 			})
 		},
 		"render pre prompt",
@@ -213,7 +223,15 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		return nil, Envelope{}, err
 	}
 
-	out, err := h.runReview(ctx, h.perTaskReviewCall(cc.Model, cc.Rendered, cc.MaxTokens, args.MaxTokensOverride))
+	call := h.perTaskReviewCall(cc.Model, cc.Rendered, cc.MaxTokens, args.MaxTokensOverride)
+	var rawPlan []verdict.EvidencePlanEntry
+	call.Schema = verdict.PreSchema()
+	call.Parse = func(raw []byte) (verdict.Result, error) {
+		r, plan, err := verdict.ParsePre(raw)
+		rawPlan = plan
+		return r, err
+	}
+	out, err := h.runReview(ctx, call)
 	if err != nil {
 		return nil, Envelope{}, err
 	}
@@ -283,6 +301,8 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		if model := strings.TrimSpace(args.ImplementerModel); model != "" {
 			h.deps.Sessions.SetImplementerModel(sess.ID, model)
 		}
+		env.EvidencePlan = normalizeEvidencePlan(rawPlan, spec.AcceptanceCriteria)
+		h.deps.Sessions.SetDispatch(sess.ID, inputs.DispatchTier, env.EvidencePlan)
 		h.deps.Sessions.RecordIssuedIDs(sess.ID, envelopeIDs(env))
 		// Re-fetch so LastAccessed reflects the final mutation.
 		if refreshed, ok := h.deps.Sessions.Get(sess.ID); ok {
@@ -306,6 +326,10 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		sessionID: env.SessionID,
 
 		checklistItems: len(env.CodebaseReferenceChecklist),
+
+		dispatchTier:        inputs.DispatchTier,
+		evidencePlanEntries: len(env.EvidencePlan),
+		notProvableByDiff:   notProvableByDiff(env.EvidencePlan),
 	})
 	return envelopeResult(env)
 }
@@ -319,7 +343,12 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 // from the configured default and any caller-supplied override). Passing it
 // in lets the four per-task handlers share a single review() while still
 // honoring per-call overrides.
-func (h *handlers) review(ctx context.Context, model config.ModelRef, p prompts.Output, maxTokens int) (verdict.Result, string, int64, []byte, error) {
+func (h *handlers) review(ctx context.Context, call reviewCall, maxTokens int) (verdict.Result, string, int64, []byte, error) {
+	model, p := call.Model, call.Prompt
+	schema, parse := call.Schema, call.Parse
+	if schema == nil {
+		schema, parse = verdict.Schema(), verdict.Parse
+	}
 	rv, err := h.deps.Reviews.Get(model.Provider)
 	if err != nil {
 		return verdict.Result{}, "", 0, nil, err
@@ -331,7 +360,7 @@ func (h *handlers) review(ctx context.Context, model config.ModelRef, p prompts.
 		System:     p.System,
 		User:       p.User,
 		MaxTokens:  maxTokens,
-		JSONSchema: verdict.Schema(),
+		JSONSchema: schema,
 	}
 	resp, err := rv.Review(ctx, req)
 	if err != nil {
@@ -340,7 +369,7 @@ func (h *handlers) review(ctx context.Context, model config.ModelRef, p prompts.
 		}
 		return verdict.Result{}, "", 0, nil, err
 	}
-	r, err := verdict.Parse(resp.RawJSON)
+	r, err := parse(resp.RawJSON)
 	if err != nil {
 		// One retry with explicit reminder.
 		req.User = p.User + "\n\n" + verdict.RetryHint()
@@ -351,7 +380,7 @@ func (h *handlers) review(ctx context.Context, model config.ModelRef, p prompts.
 			}
 			return verdict.Result{}, "", 0, nil, err
 		}
-		r, err = verdict.Parse(resp.RawJSON)
+		r, err = parse(resp.RawJSON)
 		if err != nil {
 			return verdict.Result{}, "", 0, nil, fmt.Errorf("provider response failed schema after retry: %w", err)
 		}
@@ -423,6 +452,11 @@ type statParams struct {
 	// implementerModel and tests are set only on validate_completion events.
 	implementerModel string
 	tests            *TestTally
+	// dispatchTier is set on validate_task_spec and validate_completion
+	// events; the evidence plan counts on validate_task_spec events only.
+	dispatchTier        string
+	evidencePlanEntries int
+	notProvableByDiff   int
 }
 
 // recordStat maps a statParams into a stats.Event and records it.
@@ -453,6 +487,10 @@ func (h *handlers) recordStat(p statParams) {
 		TasksCarried:    p.tasksCarried,
 
 		ImplementerModel: p.implementerModel,
+
+		DispatchTier:        p.dispatchTier,
+		EvidencePlanEntries: p.evidencePlanEntries,
+		NotProvableByDiff:   p.notProvableByDiff,
 	}
 	if p.tests != nil {
 		ev.TestsAdded = p.tests.Added
@@ -1264,6 +1302,7 @@ type ValidateCompletionArgs struct {
 	BoundaryRules         []string              `json:"boundary_rules,omitempty" jsonschema:"Lightweight calls only: boundary rules, as for validate_task_spec. With boundary rules, a call that sends final_files and no diff is rejected with diff_required. Ignored when session_id is set. At most 20 entries of at most 1000 characters each."`
 	TestLedger            []TestLedgerEntryArg  `json:"test_ledger,omitempty" jsonschema:"One entry per test you added beyond the first for an acceptance criterion: the test, what it protects that the others cannot, and optionally how you saw it fail. At most 40 entries, each value at most 300 characters, 16 KB in total with tests_declined. Caller-attested and not verified."`
 	TestsDeclined         []TestDeclinedArg     `json:"tests_declined,omitempty" jsonschema:"Tests you considered and did not write, with why. At most 40 entries, same bounds as test_ledger."`
+	ACEvidence            []ACEvidenceArg       `json:"ac_evidence,omitempty" jsonschema:"Where the evidence for each acceptance criterion is, keyed by the criterion's 1-based position, as validate_task_spec's evidence_plan numbers them. The reviewer reads each pointer beside the plan entry for its criterion; a pointer that does not resolve draws a major insufficient_evidence finding. Caller-attested. At most 50 entries; not counted toward the payload cap."`
 }
 
 // ValidatePlanArgs is the input schema for the plan-level reviewer.
@@ -2008,6 +2047,10 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	if err := validateTestLedger(args.TestLedger, args.TestsDeclined); err != nil {
 		return nil, Envelope{}, err
 	}
+	acEvidence, err := normalizeACEvidence(args.ACEvidence)
+	if err != nil {
+		return nil, Envelope{}, err
+	}
 
 	// 6. evidence-shape guard. Runs BEFORE session lookup so a broken payload
 	// rejects fast regardless of session state. Cache hit → return the same
@@ -2118,6 +2161,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	// repo_root out, so a cached rejection must not depend on it, and the
 	// repo_root advisories belong only on a reviewed call.
 	staleComments, repoRootAdvisories := staleCommentHint(h.deps.Cfg, args.FinalDiff, args.RepoRoot, resolvedFiles)
+	evidence := buildCompletionEvidence(sess, spec.AcceptanceCriteria, acEvidence)
 
 	model, rendered, err := h.resolveModelAndRender(
 		args.ModelOverride,
@@ -2141,6 +2185,9 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 				TestLedger:                     toPromptTestLedger(args.TestLedger),
 				TestsDeclined:                  toPromptTestsDeclined(args.TestsDeclined),
 				ContextFiles:                   toPromptContextFiles(relatedFiles),
+				EvidencePlan:                   evidence.plan,
+				EvidencePointers:               evidence.pointers,
+				EvidencePointersUnbound:        evidence.unbound,
 			})
 		},
 		"render post prompt",
@@ -2253,6 +2300,9 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	if rateDigestProblem != "" {
 		env.Findings = append(env.Findings, rateDigestNote(rateDigestProblem))
 	}
+	if len(evidence.unmatched) > 0 {
+		env.Findings = append(env.Findings, acEvidenceUnmatchedFinding(evidence.unmatched, len(spec.AcceptanceCriteria)))
+	}
 	assignEnvelopeIDs(&env)
 	// Restored after assignEnvelopeIDs, which clears same_as unconditionally:
 	// this is the one case where the reviewer's same_as is the actual answer,
@@ -2264,7 +2314,10 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	// An escalated response does not say resubmit: resubmitting without a code
 	// change is the loop escalation stops, and a repeated insufficient_evidence
 	// finding is both a submission defect and an escalation.
+	env.RedispatchTier = redispatchTier(sessionDispatchTier(sess), reviewer, escalateIDs)
 	switch {
+	case env.RedispatchTier != "":
+		env.NextAction = redispatchNextAction(env.RedispatchTier) + env.NextAction
 	case env.Escalate:
 		env.NextAction = escalationNextAction(escalateIDs) + env.NextAction
 	case isSubmissionDefectOnly(env.Findings):
@@ -2322,6 +2375,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 
 		implementerModel: sessionImplementerModel(sess),
 		tests:            env.Tests,
+		dispatchTier:     sessionDispatchTier(sess),
 	})
 	return envelopeResult(env)
 }
@@ -3601,4 +3655,11 @@ func sessionImplementerModel(sess *session.Session) string {
 		return ""
 	}
 	return sess.ImplementerModel
+}
+
+func sessionDispatchTier(sess *session.Session) string {
+	if sess == nil {
+		return ""
+	}
+	return sess.DispatchTier
 }

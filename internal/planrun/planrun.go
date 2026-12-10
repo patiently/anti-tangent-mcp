@@ -88,6 +88,9 @@ type TaskRow struct {
 	// ImplementerModel is the model the implementer reported on
 	// validate_task_spec, raw; cohorts normalise it when read.
 	ImplementerModel string `json:"implementer_model,omitempty"`
+	// DispatchTier is the tier the implementer was dispatched on, as sent to
+	// validate_task_spec.
+	DispatchTier string `json:"dispatch_tier,omitempty"`
 	// TestsAdded is nil when the count is unknown.
 	TestsAdded    *int `json:"tests_added,omitempty"`
 	ACCount       int  `json:"ac_count,omitempty"`

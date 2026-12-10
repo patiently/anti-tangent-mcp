@@ -67,6 +67,9 @@ type TaskSnapshot struct {
 	// ImplementerModel is the model the implementer reported on
 	// validate_task_spec, raw; cohorts normalise it when read.
 	ImplementerModel string `json:"implementer_model,omitempty"`
+	// DispatchTier is the tier the implementer was dispatched on: cheap,
+	// standard or frontier.
+	DispatchTier string `json:"dispatch_tier,omitempty"`
 	// TestsAdded is nil when the count is unknown.
 	TestsAdded    *int `json:"tests_added,omitempty"`
 	ACCount       int  `json:"ac_count,omitempty"`
@@ -277,6 +280,8 @@ var countedCriteria = map[string]bool{
 	"structure":                    true,
 	"max_tokens_override":          true,
 	"plan_run_id":                  true,
+	"tier_underprovisioned":        true,
+	"ac_evidence_unmatched":        true,
 }
 
 // CountedCriterion reports whether key, already lower-cased and trimmed, is a

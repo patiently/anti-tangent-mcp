@@ -289,6 +289,9 @@ func (h *handlers) recordCompletionRow(sess *session.Session, env Envelope, cs *
 		if sess.ImplementerModel != "" {
 			row.ImplementerModel = sess.ImplementerModel
 		}
+		if sess.DispatchTier != "" {
+			row.DispatchTier = sess.DispatchTier
+		}
 	}
 	if sess.PlanRunID == "" {
 		h.recordSessionRow(sess.ID, update)

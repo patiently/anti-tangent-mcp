@@ -77,6 +77,7 @@ func normalizeCompletionExitContracts(entries []string) ([]string, error) {
 // task-spec inputs.
 type taskSpecInputs struct {
 	Phase                        string
+	DispatchTier                 string
 	Verification                 []string
 	PinnedBy                     []string
 	ControllerVerifiedReferences []string
@@ -173,7 +174,11 @@ func normalizeTaskSpecInputs(args ValidateTaskSpecArgs, maxPayload int) (taskSpe
 	if err != nil {
 		return taskSpecInputs{}, err
 	}
-	in := taskSpecInputs{Phase: phase}
+	tier, err := normalizeDispatchTier(args.DispatchTier)
+	if err != nil {
+		return taskSpecInputs{}, err
+	}
+	in := taskSpecInputs{Phase: phase, DispatchTier: tier}
 	// Order matters: it is the order in which a call with several bad fields
 	// reports its first error.
 	lists := []boundedListField{

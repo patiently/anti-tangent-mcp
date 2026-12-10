@@ -115,6 +115,15 @@ type PreInput struct {
 	// identically. See PlanInput's fields of the same names.
 	ContextFiles      []ContextFile
 	ContextFilesNonce string
+	// DispatchTier is the implementer's tier: cheap, standard, frontier or
+	// empty.
+	DispatchTier string
+}
+
+// TierRuleOn reports whether the prompt shows the tier rule: only a tier below
+// frontier can be underprovisioned.
+func (in PreInput) TierRuleOn() bool {
+	return in.DispatchTier == "cheap" || in.DispatchTier == "standard"
 }
 
 // RigidityOn lets the shared plan_lean_rules partial ask a task-spec render
@@ -242,6 +251,30 @@ type PostInput struct {
 	// empty, RenderPost derives it from the files.
 	ContextFiles      []ContextFile
 	ContextFilesNonce string
+	// EvidencePlan is the session's evidence plan with each entry's pointer;
+	// it renders the binding section. EvidencePointers are the pointers no
+	// plan entry took, rendered under a non-binding heading that
+	// EvidencePointersUnbound picks: unbound for a call with no session, so no
+	// criteria to match, caller-attested otherwise.
+	EvidencePlan            []EvidencePlanRow
+	EvidencePointers        []EvidencePointer
+	EvidencePointersUnbound bool
+}
+
+// EvidencePlanRow is one evidence plan entry as the completion prompt shows
+// it. Pointer is the implementer's ac_evidence for the criterion, or empty.
+type EvidencePlanRow struct {
+	verdict.EvidencePlanEntry
+	Pointer string
+}
+
+// EvidencePointer is one ac_evidence entry: the implementer's pointer to the
+// evidence for a criterion, caller-attested. Criterion is the criterion's text,
+// empty when no criterion has that index.
+type EvidencePointer struct {
+	CriterionIndex int
+	Criterion      string
+	Where          string
 }
 
 type PlanInput struct {

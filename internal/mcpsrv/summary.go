@@ -54,6 +54,9 @@ func formatEnvelopeSummary(env Envelope) string {
 	if env.Escalate {
 		b.WriteString("  escalate:      true\n")
 	}
+	if env.RedispatchTier != "" {
+		fmt.Fprintf(&b, "  redispatch_tier: %s\n", escapeBlockValue(env.RedispatchTier))
+	}
 	fmt.Fprintf(&b, "  model_used:    %s\n", escapeBlockValue(env.ModelUsed))
 	fmt.Fprintf(&b, "  review_ms:     %d\n", env.ReviewMS)
 	if env.Tests != nil {
