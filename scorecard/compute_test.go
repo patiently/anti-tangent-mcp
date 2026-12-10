@@ -1,6 +1,7 @@
 package scorecard
 
 import (
+	"encoding/json"
 	"math"
 	"slices"
 	"sort"
@@ -356,5 +357,84 @@ func TestViewsKeyOnRunKind(t *testing.T) {
 	}
 	if !slices.Equal(kinds, []string{KindPlan, KindSession}) {
 		t.Errorf("by_tool_model validate_completion kinds = %v, want [plan session]", kinds)
+	}
+}
+
+// tierFixture is, per publisher, an earlier frontier run that escaped, a
+// later frontier run and cheap run that did not, and an untiered run that
+// escaped. With withTiers false every task is untiered.
+func tierFixture(withTiers bool) ([]RunLine, []OutcomeLine) {
+	var lines []RunLine
+	var outs []OutcomeLine
+	for _, pub := range []string{"alice", "bob"} {
+		for i, r := range []struct {
+			tier    string
+			escaped bool
+		}{{"frontier", true}, {"frontier", false}, {"cheap", false}, {"", true}} {
+			hash := pub + "-" + string(rune('a'+i))
+			ts := t0.Add(time.Duration(i) * 24 * time.Hour)
+			task := taskLine(hash, ts, 1, "pass", completion("m", "pass"))
+			task.Publisher = pub
+			if withTiers {
+				task.Task.DispatchTier = r.tier
+			}
+			o := outcome(hash, SourceFinalReview, ts.Add(time.Hour))
+			o.Publisher = pub
+			if r.escaped {
+				o.Findings = []OutcomeFinding{{TaskIndex: 1, Severity: "major", Category: "correctness"}}
+			}
+			lines = append(lines, task)
+			outs = append(outs, o)
+		}
+	}
+	return lines, outs
+}
+
+func TestByDispatchTierGroupsTieredTasksWithoutBaselines(t *testing.T) {
+	lines, outs := tierFixture(true)
+	sc := Compute(lines, outs, Options{MinRuns: 1})
+
+	want := map[string]Rate{"cheap": {Num: 0, N: 2}, "frontier": {Num: 2, N: 4}}
+	var tiers []string
+	for _, g := range sc.ByDispatchTier {
+		tiers = append(tiers, g.Key.DispatchTier)
+		w, ok := want[g.Key.DispatchTier]
+		if !ok {
+			t.Errorf("unexpected tier group %+v", g.Key)
+			continue
+		}
+		if g.Source != SourceFinalReview || g.Key.Kind != KindPlan || g.Key.ReviewModel != "" {
+			t.Errorf("tier %s: source %q key %+v", g.Key.DispatchTier, g.Source, g.Key)
+		}
+		if g.EscapeRate.Num != w.Num || g.EscapeRate.N != w.N {
+			t.Errorf("tier %s: escape = %d/%d, want %d/%d", g.Key.DispatchTier, g.EscapeRate.Num, g.EscapeRate.N, w.Num, w.N)
+		}
+		if g.Baseline != nil || g.Regression != RegressionNoBaseline {
+			t.Errorf("tier %s: baseline %+v, regression %q, want none and %q", g.Key.DispatchTier, g.Baseline, g.Regression, RegressionNoBaseline)
+		}
+	}
+	if !slices.Equal(tiers, []string{"cheap", "frontier"}) {
+		t.Errorf("tier groups = %v, want [cheap frontier]", tiers)
+	}
+
+	plainLines, plainOuts := tierFixture(false)
+	plain := Compute(plainLines, plainOuts, Options{MinRuns: 1})
+	if len(plain.ByDispatchTier) != 0 {
+		t.Errorf("untiered input produced tier groups: %+v", plain.ByDispatchTier)
+	}
+	if plain.ByPublisher == nil {
+		t.Fatal("no per-publisher views for two publishers")
+	}
+	for name, pair := range map[string][2]any{
+		"cohorts":         {sc.Cohorts, plain.Cohorts},
+		"by_review_model": {sc.ByReviewModel, plain.ByReviewModel},
+		"by_tool_model":   {sc.ByToolModel, plain.ByToolModel},
+		"by_publisher":    {sc.ByPublisher, plain.ByPublisher},
+	} {
+		got, _ := json.Marshal(pair[0])
+		wantJSON, _ := json.Marshal(pair[1])
+		if string(got) != string(wantJSON) {
+			t.Errorf("%s changed with tiers:\n got  %s\n want %s", name, got, wantJSON)
+		}
 	}
 }

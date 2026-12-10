@@ -68,8 +68,8 @@ sandbox: cheap Haiku, standard Sonnet, frontier Opus), and put
   The pull request reviews it again.
 - **frontier:** every other task. This is the default.
 - **standard:** defined, and handled by the server, stats and escalation, but
-  not yet assigned by this rule: it waits until the scorecard shows cheap is
-  as safe as frontier.
+  not yet assigned by this rule: it waits until the scorecard's
+  `by_dispatch_tier` view shows cheap is as safe as frontier.
 
 **Redispatch.** When the implementer stops on a `tier_underprovisioned`
 finding, or its summary block carries `redispatch_tier: <tier>`, do not rule
