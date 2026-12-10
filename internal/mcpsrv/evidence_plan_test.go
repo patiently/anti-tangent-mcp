@@ -263,6 +263,35 @@ func TestValidateCompletion_TierAwareEscalation(t *testing.T) {
 	}
 }
 
+// The controller quotes the finding that caused a redispatch in the fresh
+// brief, so next_action names it: a repeated, answered code finding, and
+// neither a new finding nor a repeated submission defect.
+func TestValidateCompletion_RedispatchNamesTheTriggeringFinding(t *testing.T) {
+	code := findingObj("major", "scope_drift", "AC one", "still wires it", "")
+	gap := findingObj("major", "insufficient_evidence", "AC one", "no run shown", "")
+	fresh := findingObj("major", "scope_drift", "AC two", "adds an unrelated flag", "")
+	h, rv := newRulingsHandlers(t)
+	sid := startPlannedTask(t, h, rv, "cheap")
+	first := completeWith(t, h, rv, completionCallArgs(sid), reviewerFindingsResp(code, gap))
+	args := completionCallArgs(sid)
+	for _, f := range first.Findings[:2] {
+		args.FindingResponses = append(args.FindingResponses, FindingResponseArg{FindingID: f.ID, Response: "already covered"})
+	}
+	env := completeWith(t, h, rv, args, reviewerFindingsResp(code, gap, fresh))
+
+	require.Equal(t, "standard", env.RedispatchTier)
+	ids := map[string]string{}
+	for _, f := range env.Findings {
+		ids[f.Evidence] = f.ID
+	}
+	require.NotEmpty(t, ids["still wires it"])
+	assert.Contains(t, env.NextAction, "Name the finding that triggered it in your report: "+ids["still wires it"]+". Then: ")
+	trigger := strings.SplitN(env.NextAction, "Then: ", 2)[0]
+	assert.NotContains(t, trigger, ids["no run shown"])
+	assert.NotContains(t, trigger, ids["adds an unrelated flag"])
+	assert.Contains(t, env.SummaryBlock, ids["still wires it"]+". Then: ")
+}
+
 // TestStats_DispatchTierAndEvidencePlanCounts covers the new stats event fields
 // and the run snapshot's tier: set when the session has them, absent when not.
 func TestStats_DispatchTierAndEvidencePlanCounts(t *testing.T) {

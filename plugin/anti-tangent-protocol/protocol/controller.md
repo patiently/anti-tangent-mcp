@@ -71,6 +71,9 @@ sandbox: cheap Haiku, standard Sonnet, frontier Opus), and put
   not yet assigned by this rule: it waits until the scorecard's
   `by_dispatch_tier` view shows cheap is as safe as frontier.
 
+A lightweight-mode task never calls `validate_task_spec`, so it records no
+tier and `by_dispatch_tier` leaves it out.
+
 **Redispatch.** When the implementer stops on a `tier_underprovisioned`
 finding, or its summary block carries `redispatch_tier: <tier>`, do not rule
 on the escalation: dispatch the task again, with a fresh brief, on the named

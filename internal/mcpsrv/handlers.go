@@ -2304,10 +2304,11 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	// An escalated response does not say resubmit: resubmitting without a code
 	// change is the loop escalation stops, and a repeated insufficient_evidence
 	// finding is both a submission defect and an escalation.
-	env.RedispatchTier = redispatchTier(sessionDispatchTier(sess), reviewer, escalateIDs)
+	var redispatchTriggers []string
+	env.RedispatchTier, redispatchTriggers = redispatchTier(sessionDispatchTier(sess), env.Findings, escalateIDs)
 	switch {
 	case env.RedispatchTier != "":
-		env.NextAction = redispatchNextAction(env.RedispatchTier) + env.NextAction
+		env.NextAction = redispatchNextAction(env.RedispatchTier, redispatchTriggers) + env.NextAction
 	case env.Escalate:
 		env.NextAction = escalationNextAction(escalateIDs) + env.NextAction
 	case isSubmissionDefectOnly(env.Findings):

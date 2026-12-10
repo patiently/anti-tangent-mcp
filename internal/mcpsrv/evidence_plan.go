@@ -199,32 +199,43 @@ func acEvidenceUnmatchedFinding(unmatched []int, criteria int) verdict.Finding {
 	}
 }
 
-// redispatchTier is the tier a task should be redispatched on: set when the
-// task's tier is below frontier and one of this call's critical or major
-// findings raises again an answered finding (escalateIDs) about the code
-// rather than the submission. Otherwise empty.
-func redispatchTier(tier string, findings []verdict.Finding, escalateIDs []string) string {
+// redispatchTier is the tier a task should be redispatched on, and the ids of
+// the findings that call for it: set when the task's tier is below frontier
+// and a critical or major finding raises again an answered finding
+// (escalateIDs) about the code rather than the submission. Otherwise empty.
+// findings must already carry their display ids.
+func redispatchTier(tier string, findings []verdict.Finding, escalateIDs []string) (string, []string) {
 	next := nextTier[tier]
 	if next == "" || len(escalateIDs) == 0 {
-		return ""
+		return "", nil
 	}
 	escalating := map[string]bool{}
 	for _, id := range escalateIDs {
 		escalating[id] = true
 	}
+	var triggers []string
 	for _, f := range findings {
 		if f.Severity != verdict.SeverityCritical && f.Severity != verdict.SeverityMajor {
 			continue
 		}
 		if escalating[f.RepeatOf] && !submissionDefectCategories[f.Category] {
-			return next
+			triggers = append(triggers, f.ID)
 		}
 	}
-	return ""
+	if len(triggers) == 0 {
+		return "", nil
+	}
+	return next, triggers
 }
 
 // redispatchNextAction is prefixed onto next_action in place of the
-// escalation prefix when the task needs a higher tier.
-func redispatchNextAction(tier string) string {
-	return "Stop: this task needs a higher tier. Report back and ask to be redispatched on `" + tier + "`. Then: "
+// escalation prefix when the task needs a higher tier. It names the findings
+// that triggered it, which the controller quotes in the fresh brief.
+func redispatchNextAction(tier string, triggers []string) string {
+	noun := "finding"
+	if len(triggers) > 1 {
+		noun = "findings"
+	}
+	return "Stop: this task needs a higher tier. Report back and ask to be redispatched on `" + tier + "`. " +
+		"Name the " + noun + " that triggered it in your report: " + strings.Join(triggers, ", ") + ". Then: "
 }

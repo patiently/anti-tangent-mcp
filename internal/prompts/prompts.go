@@ -860,14 +860,15 @@ var templateFuncs = template.FuncMap{
 	"indentCont": indentContinuation,
 }
 
-// indentContinuation indents every non-blank line after the first by three
-// spaces, so a multi-line list item's later lines stay under its marker
-// instead of reading as items of their own.
-func indentContinuation(s string) string {
+// indentContinuation indents every non-blank line after the first of list
+// item n by the width of its "n. " marker, so a multi-line item's later lines
+// stay under its text instead of reading as items of their own.
+func indentContinuation(n int, s string) string {
+	pad := strings.Repeat(" ", len(strconv.Itoa(n))+len(". "))
 	lines := strings.Split(s, "\n")
 	for i := 1; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) != "" {
-			lines[i] = "   " + lines[i]
+			lines[i] = pad + lines[i]
 		}
 	}
 	return strings.Join(lines, "\n")

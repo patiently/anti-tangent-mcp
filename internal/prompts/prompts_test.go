@@ -291,6 +291,32 @@ func TestRenderPost_NumberedCriteriaIndentContinuationLines(t *testing.T) {
 	assert.Contains(t, plain.User, "Acceptance criteria:\n- first\n2. embedded\n\nlast line\n- next\n")
 }
 
+// A continuation line sits under its own criterion's text, so the indent
+// follows the marker's width: `10. ` is four columns, not three.
+func TestRenderPost_ContinuationIndentFollowsMarkerWidth(t *testing.T) {
+	criteria := make([]string, 11)
+	for i := range criteria {
+		criteria[i] = fmt.Sprintf("criterion %d", i+1)
+	}
+	criteria[9] = "tenth\n\n11. embedded"
+	criteria[10] = "real eleventh"
+	spec := session.TaskSpec{Title: "T", Goal: "G", AcceptanceCriteria: criteria}
+	pointers := []EvidencePointer{{CriterionIndex: 11, Where: "TestEleven"}}
+
+	out, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok", EvidencePointers: pointers})
+	require.NoError(t, err)
+	assert.Contains(t, out.User, "\n9. criterion 9\n10. tenth\n\n    11. embedded\n11. real eleventh\n")
+}
+
+// The pre-task review asks for evidence_plan entries by criterion number, so
+// its numbered list indents continuations the same way.
+func TestRenderPre_NumberedCriteriaIndentContinuationLines(t *testing.T) {
+	spec := session.TaskSpec{Title: "T", Goal: "G", AcceptanceCriteria: []string{"Check both modes:\n1. cached mode\n2. live mode", "Returns 200"}}
+	out, err := RenderPre(PreInput{Spec: spec})
+	require.NoError(t, err)
+	assert.Contains(t, out.User, "Acceptance criteria:\n1. Check both modes:\n   1. cached mode\n   2. live mode\n2. Returns 200\n")
+}
+
 func TestRenderPost_WithContextFiles_Golden(t *testing.T) {
 	out, err := RenderPost(PostInput{
 		Spec:              sampleSpec(),

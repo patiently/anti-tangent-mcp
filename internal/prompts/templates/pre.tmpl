@@ -4,7 +4,7 @@ Title: {{.Spec.Title}}
 Goal: {{.Spec.Goal}}
 
 Acceptance criteria:
-{{range $i, $c := .Spec.AcceptanceCriteria}}{{inc $i}}. {{$c}}
+{{range $i, $c := .Spec.AcceptanceCriteria}}{{inc $i}}. {{indentCont (inc $i) $c}}
 {{end}}
 Non-goals:
 {{range .Spec.NonGoals}}- {{.}}
