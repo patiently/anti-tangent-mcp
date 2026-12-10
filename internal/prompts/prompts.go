@@ -408,6 +408,28 @@ func (in PostInput) TestLedgerFence() string {
 	return fence(parts...)
 }
 
+// PlanRowsWithPointer returns the evidence plan rows the implementer gave a
+// pointer for; only these go inside the caller-attested pointer fence.
+func (in PostInput) PlanRowsWithPointer() []EvidencePlanRow {
+	return planRowsByPointer(in.EvidencePlan, true)
+}
+
+// PlanRowsWithoutPointer returns the evidence plan rows with no pointer,
+// which the prompt names outside the fence.
+func (in PostInput) PlanRowsWithoutPointer() []EvidencePlanRow {
+	return planRowsByPointer(in.EvidencePlan, false)
+}
+
+func planRowsByPointer(rows []EvidencePlanRow, withPointer bool) []EvidencePlanRow {
+	var out []EvidencePlanRow
+	for _, r := range rows {
+		if (r.Pointer != "") == withPointer {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // EvidencePointerFence returns one delimiter safe for the evidence pointer
 // blocks: it is longer than any backtick run in a value either block renders,
 // measured after the one-line collapse the template applies.

@@ -251,6 +251,30 @@ func TestRenderPost_EvidencePlan(t *testing.T) {
 	}
 }
 
+// The pointer fence holds only caller-attested text, so a plan row with no
+// pointer is named outside it: a caller sending where "no pointer" must stay
+// distinguishable from a criterion the caller left without one.
+func TestRenderPost_EvidencePlanAbsentPointerOutsideFence(t *testing.T) {
+	plan := []EvidencePlanRow{
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 1, Criterion: "a", Evidence: "e1", ProvableByDiff: true}, Pointer: "TestA in a_test.go"},
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "b", Evidence: "e2", ProvableByDiff: true}},
+	}
+	in := PostInput{Spec: sampleSpec(), Summary: "s", TestEvidence: "ok", EvidencePlan: plan}
+	out, err := RenderPost(in)
+	require.NoError(t, err)
+
+	f := in.EvidencePointerFence()
+	open := strings.Index(out.User, f+"text\n")
+	require.GreaterOrEqual(t, open, 0, out.User)
+	body := out.User[open+len(f)+len("text\n"):]
+	closing := strings.Index(body, f)
+	require.GreaterOrEqual(t, closing, 0, out.User)
+	fenced, after := body[:closing], body[closing:]
+
+	assert.Equal(t, "criterion 1: TestA in a_test.go\n", fenced)
+	assert.True(t, strings.HasPrefix(after, f+"\n\nThe implementer gave no pointer for these criteria: 2.\n"), "absent pointer not named after the fence:\n%.300s", after)
+}
+
 func TestRenderPost_WithContextFiles_Golden(t *testing.T) {
 	out, err := RenderPost(PostInput{
 		Spec:              sampleSpec(),

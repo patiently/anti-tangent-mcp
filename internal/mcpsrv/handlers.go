@@ -295,7 +295,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 			h.deps.Sessions.SetImplementerModel(sess.ID, model)
 		}
 		env.EvidencePlan = normalizeEvidencePlan(*rawPlan, spec.AcceptanceCriteria)
-		warnDegradedEvidencePlan(len(*rawPlan), len(env.EvidencePlan), len(spec.AcceptanceCriteria))
+		warnDegradedEvidencePlan(sess.ID, len(*rawPlan), len(env.EvidencePlan), len(spec.AcceptanceCriteria))
 		h.deps.Sessions.SetDispatch(sess.ID, inputs.DispatchTier, env.EvidencePlan)
 		h.deps.Sessions.RecordIssuedIDs(sess.ID, envelopeIDs(env))
 		// Re-fetch so LastAccessed reflects the final mutation.

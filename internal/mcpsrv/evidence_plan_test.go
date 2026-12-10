@@ -90,6 +90,7 @@ func TestValidateTaskSpec_DegradedEvidencePlanLogsOneWarning(t *testing.T) {
 			for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
 				if strings.Contains(line, `"level":"WARN"`) && strings.Contains(line, "evidence plan degraded") {
 					warns++
+					assert.Contains(t, line, `"session_id":"`+env.SessionID+`"`)
 				}
 			}
 			assert.Equal(t, tc.warns, warns, buf.String())

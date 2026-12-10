@@ -47,8 +47,9 @@ The implementer's pointer to where each criterion's evidence is follows between 
 
 ````text
 criterion 1: TestHealthReturns200 in handlers/health_test.go
-criterion 2: no pointer
 ````
+
+The implementer gave no pointer for these criteria: 2.
 
 This plan binds `insufficient_evidence` for these criteria:
 
