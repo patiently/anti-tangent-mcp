@@ -206,26 +206,31 @@ func acEvidenceUnmatchedFinding(unmatched []int, criteria int) verdict.Finding {
 // findings must already carry their display ids.
 func redispatchTier(tier string, findings []verdict.Finding, escalateIDs []string) (string, []string) {
 	next := nextTier[tier]
-	if next == "" || len(escalateIDs) == 0 {
+	if next == "" {
 		return "", nil
 	}
+	triggers := redispatchTriggers(findings, escalateIDs)
+	if len(triggers) == 0 {
+		return "", nil
+	}
+	return next, triggers
+}
+
+// redispatchTriggers lists the ids of the critical or major code findings
+// that raise again an answered finding named in escalateIDs.
+func redispatchTriggers(findings []verdict.Finding, escalateIDs []string) []string {
 	escalating := map[string]bool{}
 	for _, id := range escalateIDs {
 		escalating[id] = true
 	}
 	var triggers []string
 	for _, f := range findings {
-		if f.Severity != verdict.SeverityCritical && f.Severity != verdict.SeverityMajor {
-			continue
-		}
-		if escalating[f.RepeatOf] && !submissionDefectCategories[f.Category] {
+		blocking := f.Severity == verdict.SeverityCritical || f.Severity == verdict.SeverityMajor
+		if blocking && escalating[f.RepeatOf] && !submissionDefectCategories[f.Category] {
 			triggers = append(triggers, f.ID)
 		}
 	}
-	if len(triggers) == 0 {
-		return "", nil
-	}
-	return next, triggers
+	return triggers
 }
 
 // redispatchNextAction is prefixed onto next_action in place of the
