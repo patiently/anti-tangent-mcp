@@ -38,6 +38,10 @@ returned `session_id` — you'll thread it through subsequent calls.
   finding whose wording has stopped changing across rounds will not move by
   re-validating — fix it, or accept it with the one-sentence
   mitigation below and proceed.
+- Pass the brief's `dispatch_tier`. A `tier_underprovisioned` finding means
+  stop and report it to the controller; do not start.
+- Read the returned `evidence_plan`: what completion accepts per criterion.
+  Produce that evidence.
 
 **2. During work.** Call `check_progress` when the guard asks, or when
 you suspect drift: a test that 'should' fail doesn't, or you've spent
@@ -58,6 +62,9 @@ the session_id, your summary, **a complete `final_diff` (or full
 test evidence. A complete diff is a **precondition of the first call**,
 not something to add after a rejection — evidence-poor submissions buy a
 formatting review, not a code review.
+Pass `ac_evidence`: one `{criterion_index, where}` per criterion, pointing
+at its evidence. A response carrying `redispatch_tier` means stop and report
+it; do not resubmit.
 **Copy the `summary_block` field from the response verbatim into your DONE report.**
 If the verdict is `fail` or contains `critical`/`major` findings, do
 not report DONE — fix the findings and re-validate. **Exception: when the
@@ -131,6 +138,7 @@ this block if there is no KB attached.)
 - project_knowledge:    <optional; KB excerpts the controller pre-selected>
 - harness_shape_attestation: <optional structured input; see §3.8>
 - phase:                <optional; "pre" (default) or "post" for post-hoc/session-recovery>
+- dispatch_tier:        <from the brief: cheap, standard or frontier>
 ```
 
 If a `severity: major` pre-task finding is accepted rather than fixed, include a one-sentence mitigation in DONE.
@@ -171,7 +179,7 @@ CodeScene covers anti-tangent's text-only blind spot (see `## Scope and limits`)
 - Before DONE: `analyze_change_set` for the full branch-vs-base view — see §4.2 step 3b for what to do with the result.
 - Drill-down on a flagged issue: `code_health_review`.
 
-Enforcement is prompt-level: the requirement to call these tools lives here and in §4.2, not the server. Once you do call `validate_completion`, `ANTI_TANGENT_CODESCENE=required` can deterministically add a `codescene_not_run` / `codescene_skipped` finding server-side (see `core.md`) — but no CodeScene finding alone reaches `fail`: a lone adoption `major` yields `warn`, though it can be the second `major` (alongside a reviewer major or the `test_evidence` major) that tips a verdict to `fail`. If CodeScene MCP isn't configured the companion calls are skipped, as on unset-mode lightweight tasks — but the `codescene` argument is a separate requirement under `required` mode; see [Lightweight protocol mode](#lightweight-protocol-mode) above.
+Enforcement is prompt-level; for the server-side `codescene_not_run` / `codescene_skipped` findings under `ANTI_TANGENT_CODESCENE=required`, see `core.md`.
 
 **CodeScene stats:** CodeScene keeps no history — see [docs/team-setup/codescene-stats.md](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/codescene-stats.md) for logging Code Health to `codescene-events.jsonl`.
 

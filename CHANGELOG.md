@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.33.0] - 2026-12-10
+
+### Added
+
+- `validate_task_spec` returns an `evidence_plan`: one entry per acceptance criterion, `{criterion_index, criterion, evidence, provable_by_diff}`, saying what `validate_completion` will accept as evidence for it. The reviewer answers with a new `internal/verdict/pre_schema.json` (the shared schema plus a required `evidence_plan` array; `check_progress` and `validate_completion` keep `schema.json`), parsed by `verdict.ParsePre`. An absent, empty or malformed plan never fails the call: bad entries are dropped, then entries with an out-of-range `criterion_index`, all but the first entry per index, and entries with empty `evidence`; `evidence` is cut to 500 characters. The plan is stored on the session and is not part of the summary block. Each criterion the plan marks `provable_by_diff: false` also draws a minor `ambiguous_spec` finding that suggests moving it to Verification or names the command output that would prove it.
+- `validate_completion` accepts `ac_evidence`, a list of `{criterion_index, where}` pointers to the evidence for each criterion: at most 50 entries, `where` at most 500 characters with no control, format or line-separator character, `criterion_index` at least 1; a call that breaks a limit is rejected. With a stored plan the reviewer prompt gains an "Evidence plan (binding)" section listing each entry beside its pointer: the reviewer may not raise `insufficient_evidence` for a criterion whose planned evidence is present, must raise a major `insufficient_evidence` quoting a pointer that does not resolve, and keeps every other category. Pointers the plan does not cover render under "Evidence pointers (caller-attested)", and on a lightweight call under "Evidence pointers (unbound)". With no plan and no pointers the prompt is unchanged. On a session, pointers whose index exceeds the acceptance-criteria count are left out of the prompt and reported in one minor `other` / `ac_evidence_unmatched` finding that does not change the verdict.
+- `validate_task_spec` accepts `dispatch_tier` (`cheap`, `standard` or `frontier`, trimmed and lower-cased; any other value is rejected) and stores it on the session. Below frontier the reviewer is shown the tier rule and may raise a major `other` / `tier_underprovisioned` finding naming the tier the spec needs.
+- `validate_completion` sets `redispatch_tier` (and prints `redispatch_tier: <tier>` in the summary block) when an escalation's repeated critical or major finding is about the code rather than the submission and the session's tier is `cheap` (to `standard`) or `standard` (to `frontier`); `next_action` then opens with "Stop: this task needs a higher tier." in place of the escalation instruction. Frontier and untiered sessions escalate as before.
+- Stats: `validate_task_spec` and `validate_completion` events carry `dispatch_tier`, the `validate_task_spec` event also `evidence_plan_entries` and `not_provable_by_diff`, and run snapshots carry `dispatch_tier` (`scorecard.TaskSnapshot.DispatchTier`); all are omitted when empty. `tier_underprovisioned` and `ac_evidence_unmatched` are counted criteria.
+- `anti-tangent-protocol` 0.7.0: `controller.md` gains "Which tier an implementer earns" (cheap for a review or CodeRabbit fix round on an open pull request with at most 4 acceptance criteria that does not meet the COMPLEX bar; frontier for everything else; standard defined but not yet assigned) and a redispatch step. The §4.2 implementer clause passes `dispatch_tier`, reads `evidence_plan`, passes `ac_evidence`, and stops on `tier_underprovisioned` or `redispatch_tier`. `scripts/check-protocol-docs.sh` checks both.
+
+### Changed
+
+- `anti-tangent-protocol` 0.7.0: the completion guard's operator setup moves from `controller.md` to `docs/team-setup/completion-guard.md`, and the CodeScene companion's enforcement paragraph in `implementer.md` becomes a pointer to `core.md`.
+- The `validate_task_spec` prompt numbers acceptance criteria (`1.`, `2.`, …) so the evidence plan can name them by position.
+
 ## [0.32.0] - 2026-11-24
 
 ### Added
