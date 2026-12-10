@@ -390,38 +390,39 @@ func tierFixture(withTiers bool) ([]RunLine, []OutcomeLine) {
 	return lines, outs
 }
 
+// assertTierGroups checks gs holds exactly the tiers in want, in order, each
+// a plan-kind final-review group with the wanted escape count and no baseline.
+func assertTierGroups(t *testing.T, gs []Group, want []string, escapes map[string]Rate) {
+	t.Helper()
+	var tiers []string
+	for _, g := range gs {
+		tier := g.Key.DispatchTier
+		tiers = append(tiers, tier)
+		if g.Source != SourceFinalReview || g.Key != (CohortKey{Kind: KindPlan, DispatchTier: tier}) {
+			t.Errorf("tier %q: source %q key %+v", tier, g.Source, g.Key)
+		}
+		w := escapes[tier]
+		if g.EscapeRate.Num != w.Num || g.EscapeRate.N != w.N {
+			t.Errorf("tier %q: escape = %d/%d, want %d/%d", tier, g.EscapeRate.Num, g.EscapeRate.N, w.Num, w.N)
+		}
+		if g.Baseline != nil || g.Regression != RegressionNoBaseline {
+			t.Errorf("tier %q: baseline %+v, regression %q, want none and %q", tier, g.Baseline, g.Regression, RegressionNoBaseline)
+		}
+	}
+	if !slices.Equal(tiers, want) {
+		t.Errorf("tier groups = %v, want %v", tiers, want)
+	}
+}
+
 func TestByDispatchTierGroupsTieredTasksWithoutBaselines(t *testing.T) {
 	lines, outs := tierFixture(true)
 	sc := Compute(lines, outs, Options{MinRuns: 1})
-
-	want := map[string]Rate{"cheap": {Num: 0, N: 2}, "frontier": {Num: 2, N: 4}}
-	var tiers []string
-	for _, g := range sc.ByDispatchTier {
-		tiers = append(tiers, g.Key.DispatchTier)
-		w, ok := want[g.Key.DispatchTier]
-		if !ok {
-			t.Errorf("unexpected tier group %+v", g.Key)
-			continue
-		}
-		if g.Source != SourceFinalReview || g.Key.Kind != KindPlan || g.Key.ReviewModel != "" {
-			t.Errorf("tier %s: source %q key %+v", g.Key.DispatchTier, g.Source, g.Key)
-		}
-		if g.EscapeRate.Num != w.Num || g.EscapeRate.N != w.N {
-			t.Errorf("tier %s: escape = %d/%d, want %d/%d", g.Key.DispatchTier, g.EscapeRate.Num, g.EscapeRate.N, w.Num, w.N)
-		}
-		if g.Baseline != nil || g.Regression != RegressionNoBaseline {
-			t.Errorf("tier %s: baseline %+v, regression %q, want none and %q", g.Key.DispatchTier, g.Baseline, g.Regression, RegressionNoBaseline)
-		}
-	}
-	if !slices.Equal(tiers, []string{"cheap", "frontier"}) {
-		t.Errorf("tier groups = %v, want [cheap frontier]", tiers)
-	}
+	assertTierGroups(t, sc.ByDispatchTier, []string{"cheap", "frontier"},
+		map[string]Rate{"cheap": {Num: 0, N: 2}, "frontier": {Num: 2, N: 4}})
 
 	plainLines, plainOuts := tierFixture(false)
 	plain := Compute(plainLines, plainOuts, Options{MinRuns: 1})
-	if len(plain.ByDispatchTier) != 0 {
-		t.Errorf("untiered input produced tier groups: %+v", plain.ByDispatchTier)
-	}
+	assertTierGroups(t, plain.ByDispatchTier, nil, nil)
 	if plain.ByPublisher == nil {
 		t.Fatal("no per-publisher views for two publishers")
 	}
