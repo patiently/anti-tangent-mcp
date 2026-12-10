@@ -848,14 +848,6 @@ func RenderExtract(in ExtractInput) (Output, error) {
 	return Output{System: systemPrompt, User: body, UserSuffix: body}, nil
 }
 
-// render parses the whole embedded template set and executes the named one.
-//
-// The full set (rather than just the named file) is parsed because the plan
-// templates share the "plan_rules" partial — the reviewer ground rules were
-// previously duplicated verbatim across all three, which is how a posture
-// edit drifts. Parsing eight small templates costs microseconds and always
-// precedes an HTTP call to a reviewer LLM, so the waste is unmeasurable next
-// to what it prevents.
 // templateFuncs are the helpers the templates call. Everything here computes
 // prompt STRUCTURE from untrusted content, which is why it lives in Go and
 // not in the templates: a template cannot measure the value it interpolates.
@@ -865,8 +857,30 @@ var templateFuncs = template.FuncMap{
 	"fenceFiles": fenceFiles,
 	"oneLine":    oneLine,
 	"inc":        func(i int) int { return i + 1 },
+	"indentCont": indentContinuation,
 }
 
+// indentContinuation indents every non-blank line after the first by three
+// spaces, so a multi-line list item's later lines stay under its marker
+// instead of reading as items of their own.
+func indentContinuation(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "" {
+			lines[i] = "   " + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// render parses the whole embedded template set and executes the named one.
+//
+// The full set (rather than just the named file) is parsed because the plan
+// templates share the "plan_rules" partial, which keeps one copy of the
+// reviewer ground rules so no template's posture drifts from the others.
+// Parsing eight small templates costs microseconds and always precedes an
+// HTTP call to a reviewer LLM, so the waste is unmeasurable next to what it
+// prevents.
 func render(name string, data any) (string, error) {
 	tmpl, err := template.New("prompts").Funcs(templateFuncs).ParseFS(templatesFS, "templates/*.tmpl")
 	if err != nil {

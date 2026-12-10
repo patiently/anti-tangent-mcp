@@ -294,8 +294,8 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		if model := strings.TrimSpace(args.ImplementerModel); model != "" {
 			h.deps.Sessions.SetImplementerModel(sess.ID, model)
 		}
-		env.EvidencePlan = normalizeEvidencePlan(*rawPlan, spec.AcceptanceCriteria)
-		warnDegradedEvidencePlan(sess.ID, len(*rawPlan), len(env.EvidencePlan), len(spec.AcceptanceCriteria))
+		env.EvidencePlan = normalizeEvidencePlan(rawPlan.Entries, spec.AcceptanceCriteria)
+		warnDegradedEvidencePlan(sess.ID, len(rawPlan.Entries)+rawPlan.Malformed, len(env.EvidencePlan), len(spec.AcceptanceCriteria))
 		h.deps.Sessions.SetDispatch(sess.ID, inputs.DispatchTier, env.EvidencePlan)
 		h.deps.Sessions.RecordIssuedIDs(sess.ID, envelopeIDs(env))
 		// Re-fetch so LastAccessed reflects the final mutation.
@@ -307,7 +307,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 
 	if env.SessionID != "" {
-		h.recordTaskSpecRow(&env, planRunID, taskRef, attachedByTitle)
+		h.recordTaskSpecRow(&env, planRunID, taskRef, attachedByTitle, inputs.DispatchTier)
 	}
 
 	h.recordStat(statParams{

@@ -98,7 +98,7 @@ Return `evidence_plan` with one entry per acceptance criterion above, in order, 
 
 The implementer was dispatched on the `standard` tier, a cheaper model than frontier. The controller's rule: `cheap` is for a review or CodeRabbit fix round on an open pull request, with at most 4 acceptance criteria, that does not meet the COMPLEX bar; `frontier` is for everything else. The COMPLEX bar is a named failure mode reaching a real user plus reasoning a cheaper model is weaker at: concurrency, wall-clock timing, a security boundary. `standard` sits between them.
 
-When this spec needs a higher tier than `standard` — it meets the COMPLEX bar, or its work needs reasoning this tier is weaker at — emit one finding with `severity: major`, `category: other`, `criterion: tier_underprovisioned`, `evidence` saying which part of the spec needs it, and `suggestion` naming the tier it needs (`standard` or `frontier`). Do not emit it for a spec this tier can implement.
+When this spec needs a higher tier than `standard` — it meets the COMPLEX bar, or its work needs reasoning this tier is weaker at — emit one finding with `severity: major`, `category: other`, `criterion: tier_underprovisioned`, `evidence` saying which part of the spec needs it, and `suggestion` naming the tier it needs (`frontier`). Do not emit it for a spec this tier can implement.
 
 Set `same_as` to null on every finding.
 

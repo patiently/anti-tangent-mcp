@@ -21,21 +21,21 @@ func TestParsePre_PlanNeverFailsTheParse(t *testing.T) {
 	cases := []struct {
 		name string
 		raw  string
-		want []EvidencePlanEntry
+		want EvidencePlan
 	}{
-		{"absent", head + `}`, nil},
-		{"empty", head + `,"evidence_plan":[]}`, nil},
-		{"wrong type", head + `,"evidence_plan":"all of them"}`, nil},
+		{"absent", head + `}`, EvidencePlan{}},
+		{"empty", head + `,"evidence_plan":[]}`, EvidencePlan{}},
+		{"wrong type", head + `,"evidence_plan":"all of them"}`, EvidencePlan{}},
 		{"bad entries dropped", head + `,"evidence_plan":[` +
 			`{"criterion_index":1,"evidence":"a test","provable_by_diff":true},` +
 			`{"criterion_index":"two","evidence":"x","provable_by_diff":true},` +
 			`{"criterion_index":3,"provable_by_diff":false},` +
 			`7,` +
 			`{"criterion_index":4,"evidence":"git log output","provable_by_diff":false}]}`,
-			[]EvidencePlanEntry{
+			EvidencePlan{Entries: []EvidencePlanEntry{
 				{CriterionIndex: 1, Evidence: "a test", ProvableByDiff: true},
 				{CriterionIndex: 4, Evidence: "git log output", ProvableByDiff: false},
-			}},
+			}, Malformed: 3}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

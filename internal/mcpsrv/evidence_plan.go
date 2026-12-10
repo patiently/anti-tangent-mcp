@@ -60,8 +60,10 @@ func normalizeEvidencePlan(in []verdict.EvidencePlanEntry, criteria []string) []
 	return out
 }
 
-// warnDegradedEvidencePlan logs one warning when normalization dropped
-// entries from the reviewer's plan, or left none for a spec with criteria.
+// warnDegradedEvidencePlan logs one warning when parsing or normalization
+// dropped entries from the reviewer's plan, or left none for a spec with
+// criteria. returned counts every item the reviewer sent, malformed ones
+// included.
 func warnDegradedEvidencePlan(sessionID string, returned, kept, criteria int) {
 	if kept == returned && (kept > 0 || criteria == 0) {
 		return
@@ -76,12 +78,12 @@ func warnDegradedEvidencePlan(sessionID string, returned, kept, criteria int) {
 
 // withPreSchema makes call ask for validate_task_spec's evidence plan. The
 // returned pointer holds the plan the last parsed response carried.
-func withPreSchema(call reviewCall) (reviewCall, *[]verdict.EvidencePlanEntry) {
-	plan := new([]verdict.EvidencePlanEntry)
+func withPreSchema(call reviewCall) (reviewCall, *verdict.EvidencePlan) {
+	plan := new(verdict.EvidencePlan)
 	call.Schema = verdict.PreSchema()
 	call.Parse = func(raw []byte) (verdict.Result, error) {
-		r, entries, err := verdict.ParsePre(raw)
-		*plan = entries
+		r, parsed, err := verdict.ParsePre(raw)
+		*plan = parsed
 		return r, err
 	}
 	return call, plan

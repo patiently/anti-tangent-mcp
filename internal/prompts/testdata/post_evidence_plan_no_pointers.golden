@@ -36,7 +36,7 @@ This distinction is load-bearing: `insufficient_evidence` tells the implementer 
 
 ## Evidence plan (binding)
 
-The pre-task review set the evidence below for these acceptance criteria, numbered as in the list above, and the implementer worked to it.
+The pre-task review set the evidence below for these acceptance criteria, numbered as in the list above.
 
 - Criterion 1: Returns 200 OK with body "ok"
   Planned evidence: a test asserting status and body, with its run in test_evidence
@@ -48,7 +48,7 @@ The implementer gave no pointer for these criteria: 1, 2.
 This plan binds `insufficient_evidence` for these criteria:
 
 - When the kind of evidence an entry plans for is present in the submission, and its pointer, if there is one, resolves to it, do not raise `insufficient_evidence` for that criterion.
-- A pointer that does not resolve to anything in the submitted evidence draws a `severity: major` `insufficient_evidence` finding whose `evidence` quotes the pointer.
+- A pointer that does not resolve to anything in the submitted evidence draws a `severity: major` `insufficient_evidence` finding whose `evidence` quotes the pointer. It does so even when other evidence addresses the criterion: for a planned criterion this rule takes precedence over the severity guidance below.
 - Every other category stays open: raise `correctness`, `test_adequacy`, `missing_acceptance_criterion` or any other finding for a planned criterion exactly as you would without the plan.
 
 ## Implementer's summary

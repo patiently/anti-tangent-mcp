@@ -275,6 +275,22 @@ func TestRenderPost_EvidencePlanAbsentPointerOutsideFence(t *testing.T) {
 	assert.True(t, strings.HasPrefix(after, f+"\n\nThe implementer gave no pointer for these criteria: 2.\n"), "absent pointer not named after the fence:\n%.300s", after)
 }
 
+// Plan entries and pointers name criteria by number, so a criterion's own
+// continuation lines must not read as a numbered item of the list; the
+// unnumbered list keeps rendering a criterion as sent.
+func TestRenderPost_NumberedCriteriaIndentContinuationLines(t *testing.T) {
+	spec := session.TaskSpec{Title: "T", Goal: "G", AcceptanceCriteria: []string{"first\n2. embedded\n\nlast line", "next"}}
+	plan := []EvidencePlanRow{{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "next", Evidence: "e", ProvableByDiff: true}}}
+
+	numbered, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok", EvidencePlan: plan})
+	require.NoError(t, err)
+	assert.Contains(t, numbered.User, "Acceptance criteria:\n1. first\n   2. embedded\n\n   last line\n2. next\n")
+
+	plain, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok"})
+	require.NoError(t, err)
+	assert.Contains(t, plain.User, "Acceptance criteria:\n- first\n2. embedded\n\nlast line\n- next\n")
+}
+
 func TestRenderPost_WithContextFiles_Golden(t *testing.T) {
 	out, err := RenderPost(PostInput{
 		Spec:              sampleSpec(),

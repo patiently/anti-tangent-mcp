@@ -4,7 +4,7 @@ Title: {{.Spec.Title}}
 Goal: {{.Spec.Goal}}
 
 Acceptance criteria:
-{{$numbered := or .EvidencePlan .EvidencePointers}}{{range $i, $c := .Spec.AcceptanceCriteria}}{{if $numbered}}{{inc $i}}. {{else}}- {{end}}{{$c}}
+{{$numbered := or .EvidencePlan .EvidencePointers}}{{range $i, $c := .Spec.AcceptanceCriteria}}{{if $numbered}}{{inc $i}}. {{indentCont $c}}{{else}}- {{$c}}{{end}}
 {{end}}
 Non-goals:
 {{range .Spec.NonGoals}}- {{.}}
@@ -115,7 +115,7 @@ This distinction is load-bearing: `insufficient_evidence` tells the implementer 
 
 {{$pointerFence := .EvidencePointerFence}}{{if .EvidencePlan}}## Evidence plan (binding)
 
-The pre-task review set the evidence below for these acceptance criteria, numbered as in the list above, and the implementer worked to it.
+The pre-task review set the evidence below for these acceptance criteria, numbered as in the list above.
 
 {{range .EvidencePlan}}- Criterion {{.CriterionIndex}}: {{oneLine .Criterion}}
   Planned evidence: {{oneLine .Evidence}}{{if not .ProvableByDiff}} (not provable by a diff){{end}}
@@ -131,7 +131,7 @@ The pre-task review set the evidence below for these acceptance criteria, number
 {{end}}This plan binds `insufficient_evidence` for these criteria:
 
 - When the kind of evidence an entry plans for is present in the submission, and its pointer, if there is one, resolves to it, do not raise `insufficient_evidence` for that criterion.
-- A pointer that does not resolve to anything in the submitted evidence draws a `severity: major` `insufficient_evidence` finding whose `evidence` quotes the pointer.
+- A pointer that does not resolve to anything in the submitted evidence draws a `severity: major` `insufficient_evidence` finding whose `evidence` quotes the pointer. It does so even when other evidence addresses the criterion: for a planned criterion this rule takes precedence over the severity guidance below.
 - Every other category stays open: raise `correctness`, `test_adequacy`, `missing_acceptance_criterion` or any other finding for a planned criterion exactly as you would without the plan.
 
 {{end}}{{if .EvidencePointers}}{{if .EvidencePointersUnbound}}## Evidence pointers (unbound)

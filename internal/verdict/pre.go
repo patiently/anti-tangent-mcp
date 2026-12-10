@@ -28,54 +28,62 @@ type EvidencePlanEntry struct {
 	ProvableByDiff bool   `json:"provable_by_diff" jsonschema:"False when no diff or test output can show the criterion."`
 }
 
+// EvidencePlan is the plan a validate_task_spec reviewer response carried.
+// Malformed counts the array items ParsePre dropped because they did not
+// decode or lacked a field, so a caller can tell a plan that lost entries in
+// parsing from one the reviewer sent short.
+type EvidencePlan struct {
+	Entries   []EvidencePlanEntry
+	Malformed int
+}
+
 // ParsePre decodes a validate_task_spec reviewer response. Everything but
 // evidence_plan is parsed exactly as Parse does. The plan is best effort: an
 // absent or wrong-typed evidence_plan yields no entries, and an entry that does
-// not decode, or lacks one of its three fields, is dropped. A plan problem
-// never fails the parse.
-func ParsePre(raw []byte) (Result, []EvidencePlanEntry, error) {
+// not decode, or lacks one of its three fields, is dropped and counted in
+// Malformed. A plan problem never fails the parse.
+func ParsePre(raw []byte) (Result, EvidencePlan, error) {
 	body := stripFences(bytes.TrimSpace(raw))
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
 		r, perr := Parse(raw)
-		return r, nil, perr
+		return r, EvidencePlan{}, perr
 	}
 	plan, hasPlan := fields["evidence_plan"]
 	if !hasPlan {
 		r, err := Parse(body)
-		return r, nil, err
+		return r, EvidencePlan{}, err
 	}
 	delete(fields, "evidence_plan")
 	rest, err := json.Marshal(fields)
 	if err != nil {
-		return Result{}, nil, err
+		return Result{}, EvidencePlan{}, err
 	}
 	r, err := Parse(rest)
 	if err != nil {
-		return Result{}, nil, err
+		return Result{}, EvidencePlan{}, err
 	}
 	return r, decodeEvidencePlan(plan), nil
 }
 
-func decodeEvidencePlan(raw json.RawMessage) []EvidencePlanEntry {
+func decodeEvidencePlan(raw json.RawMessage) EvidencePlan {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil
+		return EvidencePlan{}
 	}
-	var out []EvidencePlanEntry
+	var out EvidencePlan
 	for _, item := range items {
 		var e struct {
 			CriterionIndex *int    `json:"criterion_index"`
 			Evidence       *string `json:"evidence"`
 			ProvableByDiff *bool   `json:"provable_by_diff"`
 		}
-		if err := json.Unmarshal(item, &e); err != nil {
+		if err := json.Unmarshal(item, &e); err != nil ||
+			e.CriterionIndex == nil || e.Evidence == nil || e.ProvableByDiff == nil {
+			out.Malformed++
 			continue
 		}
-		if e.CriterionIndex == nil || e.Evidence == nil || e.ProvableByDiff == nil {
-			continue
-		}
-		out = append(out, EvidencePlanEntry{
+		out.Entries = append(out.Entries, EvidencePlanEntry{
 			CriterionIndex: *e.CriterionIndex,
 			Evidence:       *e.Evidence,
 			ProvableByDiff: *e.ProvableByDiff,

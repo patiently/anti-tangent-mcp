@@ -73,6 +73,7 @@ func TestValidateTaskSpec_DegradedEvidencePlanLogsOneWarning(t *testing.T) {
 		{"clean plan", `[{"criterion_index":1,"evidence":"a","provable_by_diff":true},{"criterion_index":2,"evidence":"b","provable_by_diff":true}]`, 0},
 		{"entries dropped", `[{"criterion_index":1,"evidence":"a","provable_by_diff":true},{"criterion_index":3,"evidence":"x","provable_by_diff":true},{"criterion_index":1,"evidence":"dup","provable_by_diff":true}]`, 1},
 		{"empty plan", `[]`, 1},
+		{"malformed entry dropped by the parser", `[{"criterion_index":1,"evidence":"a","provable_by_diff":true},{"criterion_index":"two","evidence":"b","provable_by_diff":true},{"criterion_index":2,"evidence":"b","provable_by_diff":true}]`, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf strings.Builder
