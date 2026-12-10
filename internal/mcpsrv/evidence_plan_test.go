@@ -293,7 +293,7 @@ func TestValidateCompletion_RedispatchNamesTheTriggeringFinding(t *testing.T) {
 }
 
 // TestStats_DispatchTierAndEvidencePlanCounts covers the new stats event fields
-// and the run snapshot's tier: set when the session has them, absent when not.
+// and the run snapshot's tiers: set when the session has them, absent when not.
 func TestStats_DispatchTierAndEvidencePlanCounts(t *testing.T) {
 	dir := t.TempDir()
 	rec, err := stats.New(stats.Options{
@@ -361,12 +361,14 @@ func TestStats_DispatchTierAndEvidencePlanCounts(t *testing.T) {
 	}
 	require.NotNil(t, task)
 	assert.Equal(t, "cheap", task.DispatchTier)
+	assert.Equal(t, "cheap", task.CompletionTier)
 	lines, err = rec.RunLines(rec.SessionRunHash(plain.SessionID))
 	require.NoError(t, err)
 	for _, l := range lines {
 		if l.Task != nil {
 			b, _ := json.Marshal(l.Task)
 			assert.NotContains(t, string(b), "dispatch_tier")
+			assert.NotContains(t, string(b), "completion_tier")
 		}
 	}
 }

@@ -48,9 +48,10 @@ type Scorecard struct {
 	SkippedLines  int       `json:"skipped_lines"`
 	Cohorts       []Group   `json:"cohorts"`
 	ByReviewModel []Group   `json:"by_review_model"`
-	// ByDispatchTier groups tiered tasks by source, run kind and dispatch
-	// tier. It has no baselines: its groups differ by tier by design, so a
-	// baseline would report a tier difference as a regression.
+	// ByDispatchTier groups tiered tasks by source, run kind and the tier of
+	// the session that completed the task, so a result counts under the tier
+	// that produced it. It has no baselines: its groups differ by tier by
+	// design, so a baseline would report a tier difference as a regression.
 	ByDispatchTier []Group         `json:"by_dispatch_tier"`
 	ByToolModel    []ToolModelRow  `json:"by_tool_model"`
 	Publishers     []string        `json:"publishers,omitempty"`
@@ -79,7 +80,7 @@ func Compute(lines []RunLine, outcomes []OutcomeLine, opts Options) Scorecard {
 		return CohortKey{Kind: r.kind(), ReviewModel: t.reviewModel()}, true
 	}
 	byTier := func(r *run, t *task) (CohortKey, bool) {
-		return CohortKey{Kind: r.kind(), DispatchTier: t.snap.DispatchTier}, t.snap.DispatchTier != ""
+		return CohortKey{Kind: r.kind(), DispatchTier: t.snap.CompletionTier}, t.snap.CompletionTier != ""
 	}
 	sc := Scorecard{
 		GeneratedAt: opts.Now,

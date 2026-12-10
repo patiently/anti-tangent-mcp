@@ -91,6 +91,10 @@ type TaskRow struct {
 	// DispatchTier is the tier the implementer was dispatched on, as sent to
 	// validate_task_spec.
 	DispatchTier string `json:"dispatch_tier,omitempty"`
+	// CompletionTier is the dispatch tier of the session whose
+	// validate_completion result the row holds. It differs from DispatchTier
+	// while a redispatched session has validated but not yet completed.
+	CompletionTier string `json:"completion_tier,omitempty"`
 	// TestsAdded is nil when the count is unknown.
 	TestsAdded    *int `json:"tests_added,omitempty"`
 	ACCount       int  `json:"ac_count,omitempty"`
@@ -564,6 +568,7 @@ func (row *TaskRow) AddIssuedIDs(ids []string) {
 // no result, so the row never shows a lightweight verdict unmarked.
 func (row *TaskRow) resetCompletion() {
 	row.PostVerdict = ""
+	row.CompletionTier = ""
 	row.Severity = nil
 	row.SubmissionOnly = false
 	row.Codescene = nil

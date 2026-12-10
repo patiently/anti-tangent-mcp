@@ -286,6 +286,7 @@ func (h *handlers) recordCompletionRow(sess *session.Session, env Envelope, cs *
 	base := update
 	update = func(row *planrun.TaskRow) {
 		base(row)
+		row.CompletionTier = sess.DispatchTier
 		if sess.ImplementerModel != "" {
 			row.ImplementerModel = sess.ImplementerModel
 		}

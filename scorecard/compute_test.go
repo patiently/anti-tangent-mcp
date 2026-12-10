@@ -362,7 +362,9 @@ func TestViewsKeyOnRunKind(t *testing.T) {
 
 // tierFixture is, per publisher, an earlier frontier run that escaped, a
 // later frontier run and cheap run that did not, and an untiered run that
-// escaped. With withTiers false every task is untiered.
+// escaped. The cheap run's task was redispatched on frontier and never
+// completed there, so it holds the cheap result. With withTiers false every
+// task is untiered.
 func tierFixture(withTiers bool) ([]RunLine, []OutcomeLine) {
 	var lines []RunLine
 	var outs []OutcomeLine
@@ -376,7 +378,10 @@ func tierFixture(withTiers bool) ([]RunLine, []OutcomeLine) {
 			task := taskLine(hash, ts, 1, "pass", completion("m", "pass"))
 			task.Publisher = pub
 			if withTiers {
-				task.Task.DispatchTier = r.tier
+				task.Task.DispatchTier, task.Task.CompletionTier = r.tier, r.tier
+				if r.tier == "cheap" {
+					task.Task.DispatchTier = "frontier"
+				}
 			}
 			o := outcome(hash, SourceFinalReview, ts.Add(time.Hour))
 			o.Publisher = pub

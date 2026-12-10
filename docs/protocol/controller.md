@@ -72,7 +72,9 @@ sandbox: cheap Haiku, standard Sonnet, frontier Opus), and put
   `by_dispatch_tier` view shows cheap is as safe as frontier.
 
 A lightweight-mode task never calls `validate_task_spec`, so it records no
-tier and `by_dispatch_tier` leaves it out.
+tier and `by_dispatch_tier` leaves it out. That view counts a task under the
+tier of the session whose `validate_completion` result it holds, so a
+redispatch counts only once it completes.
 
 **Redispatch.** When the implementer stops on a `tier_underprovisioned`
 finding, or its summary block carries `redispatch_tier: <tier>`, do not rule

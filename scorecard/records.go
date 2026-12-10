@@ -70,6 +70,9 @@ type TaskSnapshot struct {
 	// DispatchTier is the tier the implementer was dispatched on: cheap,
 	// standard or frontier.
 	DispatchTier string `json:"dispatch_tier,omitempty"`
+	// CompletionTier is the dispatch tier of the session whose
+	// validate_completion result the snapshot holds.
+	CompletionTier string `json:"completion_tier,omitempty"`
 	// TestsAdded is nil when the count is unknown.
 	TestsAdded    *int `json:"tests_added,omitempty"`
 	ACCount       int  `json:"ac_count,omitempty"`
