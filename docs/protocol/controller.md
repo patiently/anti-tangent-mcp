@@ -74,7 +74,9 @@ sandbox: cheap Haiku, standard Sonnet, frontier Opus), and put
 **Redispatch.** When the implementer stops on a `tier_underprovisioned`
 finding, or its summary block carries `redispatch_tier: <tier>`, do not rule
 on the escalation: dispatch the task again, with a fresh brief, on the named
-tier (for `tier_underprovisioned`, the tier its suggestion names).
+tier (for `tier_underprovisioned`, the tier its suggestion names). The fresh
+brief quotes the finding that caused the redispatch: the new session starts
+without the old one's findings and rulings.
 
 ### 5.3 DONE-gate (recommended)
 
