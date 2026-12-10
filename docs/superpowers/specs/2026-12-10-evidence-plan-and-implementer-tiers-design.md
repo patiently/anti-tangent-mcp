@@ -165,7 +165,13 @@ Everything extends paths that already exist. There are no new tools and no new p
    - `dispatch_tier` is recorded on `validate_task_spec` and `validate_completion` stats events
      (`internal/stats/event.go`) and on the run row, as
      `scorecard.TaskSnapshot.DispatchTier` (`json:"dispatch_tier,omitempty"`), beside
-     `ImplementerModel`.
+     `ImplementerModel`. The row's `DispatchTier` is the tier of the task's latest session.
+   - The run row also records `CompletionTier`, as `scorecard.TaskSnapshot.CompletionTier`
+     (`json:"completion_tier,omitempty"`): the tier of the session whose `validate_completion`
+     result the row holds. It is written with that result and travels with it. A later session's
+     `validate_task_spec` changes `DispatchTier` but leaves `CompletionTier` alone, since the row
+     keeps the earlier result until the new session completes. Whatever clears the row's
+     completion result clears `CompletionTier` too.
    - The `validate_task_spec` event also records `evidence_plan_entries` and
      `not_provable_by_diff`.
    - All three are omitted when empty or zero (`omitempty`, like the event's other optional
@@ -176,11 +182,14 @@ Everything extends paths that already exist. There are no new tools and no new p
    version and blurs when a tier maps to another model. So the scorecard gains a separate rollup.
    - `scorecard.Scorecard` gains `ByDispatchTier []Group` (`json:"by_dispatch_tier"`), computed
      by `groupTasks` like `ByReviewModel`, keyed by source, run kind and the task snapshot's
-     `DispatchTier`. `CohortKey` gains `DispatchTier string` (`json:"dispatch_tier,omitempty"`),
+     `CompletionTier`, so a result counts under the tier that produced it. Keying on
+     `DispatchTier` would count a cheap session's result as frontier once a frontier redispatch
+     validates and before it completes, or forever if it never does. `CohortKey` gains `DispatchTier string` (`json:"dispatch_tier,omitempty"`),
      set only by this view, so `Cohorts`, `ByReviewModel`, the per-publisher views and their JSON
      are unchanged.
-   - A task with no `DispatchTier` is left out of the view: untiered runs predate tiers or come
-     from callers that send none, and counting them as frontier would bias the comparison.
+   - A task with no `CompletionTier` is left out of the view: untiered runs predate tiers or come
+     from callers that send none, and counting them as frontier would bias the comparison; a task
+     that never completed has no result to compare.
    - The view carries no regression baseline. Its groups differ by tier by design, so comparing one
      with another as a "baseline" would report a tier difference as a regression. Each group has
      no `baseline` and its `regression` is `no_baseline`.
@@ -261,10 +270,14 @@ All tests run under `go test -race ./...` without network access.
   - frontier, or no tier → today's message, no `redispatch_tier`;
   - escalating findings that are only submission defects never set `redispatch_tier`.
 - **Stats:** the new fields appear when set and are omitted when empty or zero;
-  `scorecard.TaskSnapshot.DispatchTier` round-trips; the two new criteria are counted.
+  `scorecard.TaskSnapshot.DispatchTier` and `CompletionTier` round-trip; the two new criteria are
+  counted. A plan-run test: a cheap session completes, a frontier session validates the same task
+  and does not complete; the row has `DispatchTier` frontier and `CompletionTier` cheap, and once
+  the frontier session completes, `CompletionTier` is frontier.
 - **Scorecard tier view:** a `Compute` test over runs with cheap, frontier and untiered tasks
-  shows one `by_dispatch_tier` group per tier with that tier's escape counts, no group for the
-  untiered tasks, no baseline on any tier group, and `Cohorts` and `ByReviewModel` identical to
+  shows one `by_dispatch_tier` group per completion tier with that tier's escape counts, no group
+  for the untiered or uncompleted tasks, a redispatched-but-uncompleted task counted under the tier
+  that completed it, no baseline on any tier group, and `Cohorts` and `ByReviewModel` identical to
   the result without the view.
 - **Protocol:** the size, bundle-identity and `check-protocol-docs.sh` checks pass, including the
   new heading and §4.2 term checks.
@@ -314,6 +327,10 @@ acceptance criteria, because tests cannot produce them.
   the regression threshold, and need a ruling on whether baselines must match tiers. A separate
   `by_dispatch_tier` view gives the staged default its comparison and leaves cohorts, baselines and
   revisit signals as they are.
+- **The tier view groups by the tier that completed the task.** Added during review, at the
+  maintainer's choice, after a redispatch that validated but never completed was shown to count
+  the earlier cheap result under frontier. The row keeps the latest dispatched tier for reporting
+  and records the completing tier beside its result.
 
 ## Goal / Acceptance criteria
 
@@ -370,10 +387,12 @@ escalates and records, with frontier kept as the default.
   major and with an answered-and-repeated submission-defect-only major.
 - Stats events for `validate_task_spec` and `validate_completion` carry `dispatch_tier`. The
   `validate_task_spec` event also carries `evidence_plan_entries` and `not_provable_by_diff`.
-  `scorecard.TaskSnapshot` carries `dispatch_tier`. Each is omitted when empty or zero.
+  `scorecard.TaskSnapshot` carries `dispatch_tier` (the latest session's tier) and
+  `completion_tier` (the tier of the session whose completion result the row holds). Each is
+  omitted when empty or zero.
   `tier_underprovisioned` and `ac_evidence_unmatched` are in `scorecard.countedCriteria`.
 - `scorecard.Compute` returns a `by_dispatch_tier` view: one group per source, run kind and
-  dispatch tier, with the same metrics as `by_review_model`, no group for tasks without a tier, and
+  completion tier, with the same metrics as `by_review_model`, no group for tasks without a completion tier, and
   no regression baseline (`regression: no_baseline`). `Cohorts`, `ByReviewModel` and the
   per-publisher views are unchanged. A `Compute` test covers it.
 - `docs/protocol/controller.md` has a "Which tier an implementer earns" section with the rule in
