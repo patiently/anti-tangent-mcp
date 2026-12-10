@@ -481,8 +481,8 @@ type reviewCall struct {
 	// retry — the caller chose the budget itself, or it is already the
 	// ceiling.
 	RetryAt int
-	// Schema and Parse replace verdict.Schema and verdict.Parse when Schema
-	// is set. Only validate_task_spec sets them, to ask for its evidence plan.
+	// Schema and Parse are the reviewer's response schema and its parser:
+	// verdict.Schema and verdict.Parse unless withPreSchema replaced them.
 	Schema []byte
 	Parse  func([]byte) (verdict.Result, error)
 }
@@ -499,6 +499,8 @@ func (h *handlers) perTaskReviewCall(model config.ModelRef, p prompts.Output, ma
 		Prompt:    p,
 		MaxTokens: maxTokens,
 		RetryAt:   perTaskRetryBudget(override, maxTokens, h.deps.Cfg.MaxTokensCeiling),
+		Schema:    verdict.Schema(),
+		Parse:     verdict.Parse,
 	}
 }
 

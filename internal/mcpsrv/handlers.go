@@ -223,14 +223,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		return nil, Envelope{}, err
 	}
 
-	call := h.perTaskReviewCall(cc.Model, cc.Rendered, cc.MaxTokens, args.MaxTokensOverride)
-	var rawPlan []verdict.EvidencePlanEntry
-	call.Schema = verdict.PreSchema()
-	call.Parse = func(raw []byte) (verdict.Result, error) {
-		r, plan, err := verdict.ParsePre(raw)
-		rawPlan = plan
-		return r, err
-	}
+	call, rawPlan := withPreSchema(h.perTaskReviewCall(cc.Model, cc.Rendered, cc.MaxTokens, args.MaxTokensOverride))
 	out, err := h.runReview(ctx, call)
 	if err != nil {
 		return nil, Envelope{}, err
@@ -301,7 +294,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		if model := strings.TrimSpace(args.ImplementerModel); model != "" {
 			h.deps.Sessions.SetImplementerModel(sess.ID, model)
 		}
-		env.EvidencePlan = normalizeEvidencePlan(rawPlan, spec.AcceptanceCriteria)
+		env.EvidencePlan = normalizeEvidencePlan(*rawPlan, spec.AcceptanceCriteria)
 		h.deps.Sessions.SetDispatch(sess.ID, inputs.DispatchTier, env.EvidencePlan)
 		h.deps.Sessions.RecordIssuedIDs(sess.ID, envelopeIDs(env))
 		// Re-fetch so LastAccessed reflects the final mutation.
@@ -344,11 +337,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 // in lets the four per-task handlers share a single review() while still
 // honoring per-call overrides.
 func (h *handlers) review(ctx context.Context, call reviewCall, maxTokens int) (verdict.Result, string, int64, []byte, error) {
-	model, p := call.Model, call.Prompt
-	schema, parse := call.Schema, call.Parse
-	if schema == nil {
-		schema, parse = verdict.Schema(), verdict.Parse
-	}
+	model, p, parse := call.Model, call.Prompt, call.Parse
 	rv, err := h.deps.Reviews.Get(model.Provider)
 	if err != nil {
 		return verdict.Result{}, "", 0, nil, err
@@ -360,7 +349,7 @@ func (h *handlers) review(ctx context.Context, call reviewCall, maxTokens int) (
 		System:     p.System,
 		User:       p.User,
 		MaxTokens:  maxTokens,
-		JSONSchema: schema,
+		JSONSchema: call.Schema,
 	}
 	resp, err := rv.Review(ctx, req)
 	if err != nil {

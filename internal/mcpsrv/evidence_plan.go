@@ -59,6 +59,19 @@ func normalizeEvidencePlan(in []verdict.EvidencePlanEntry, criteria []string) []
 	return out
 }
 
+// withPreSchema makes call ask for validate_task_spec's evidence plan. The
+// returned pointer holds the plan the last parsed response carried.
+func withPreSchema(call reviewCall) (reviewCall, *[]verdict.EvidencePlanEntry) {
+	plan := new([]verdict.EvidencePlanEntry)
+	call.Schema = verdict.PreSchema()
+	call.Parse = func(raw []byte) (verdict.Result, error) {
+		r, entries, err := verdict.ParsePre(raw)
+		*plan = entries
+		return r, err
+	}
+	return call, plan
+}
+
 // notProvableByDiff counts the plan entries no diff or test output can show.
 func notProvableByDiff(plan []verdict.EvidencePlanEntry) int {
 	n := 0
