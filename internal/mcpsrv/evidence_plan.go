@@ -225,8 +225,10 @@ func redispatchTriggers(findings []verdict.Finding, escalateIDs []string) []stri
 	}
 	var triggers []string
 	for _, f := range findings {
-		blocking := f.Severity == verdict.SeverityCritical || f.Severity == verdict.SeverityMajor
-		if blocking && escalating[f.RepeatOf] && !submissionDefectCategories[f.Category] {
+		if f.Severity != verdict.SeverityCritical && f.Severity != verdict.SeverityMajor {
+			continue
+		}
+		if escalating[f.RepeatOf] && !submissionDefectCategories[f.Category] {
 			triggers = append(triggers, f.ID)
 		}
 	}
