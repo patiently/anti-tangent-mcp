@@ -3,6 +3,7 @@ package mcpsrv
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -57,6 +58,19 @@ func normalizeEvidencePlan(in []verdict.EvidencePlanEntry, criteria []string) []
 		out = append(out, e)
 	}
 	return out
+}
+
+// warnDegradedEvidencePlan logs one warning when normalization dropped
+// entries from the reviewer's plan, or left none for a spec with criteria.
+func warnDegradedEvidencePlan(returned, kept, criteria int) {
+	if kept == returned && (kept > 0 || criteria == 0) {
+		return
+	}
+	slog.Warn("validate_task_spec: evidence plan degraded",
+		slog.String("tool", "validate_task_spec"),
+		slog.Int("plan_entries_returned", returned),
+		slog.Int("plan_entries_kept", kept),
+		slog.Int("acceptance_criteria", criteria))
 }
 
 // withPreSchema makes call ask for validate_task_spec's evidence plan. The
