@@ -195,7 +195,7 @@ acceptance criteria, because tests cannot produce them.
 |---|---|---|
 | Share of retries that change no code | 41% | ≤ 25% |
 | `validate_completion` calls per task | 2.3 | ≤ 1.9 |
-| `insufficient_evidence` majors per completion call | baseline | −40% |
+| `insufficient_evidence` findings per completion call | 0.50 (501 in 998 calls) | ≤ 0.30 (−40%) |
 | Fix rounds dispatched on cheap | 0% | most |
 | `redispatch_tier` set on cheap tasks | — | tracked; > 20% means the cheap rule is too loose |
 | Scorecard major-escape rate | current cohorts | no rise |
