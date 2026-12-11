@@ -136,11 +136,13 @@ func normalizeACEvidence(in []ACEvidenceArg) ([]ACEvidenceArg, error) {
 }
 
 // completionEvidence is what the completion prompt shows of the evidence plan
-// and the ac_evidence pointers, and the pointer indexes no criterion has.
+// and the ac_evidence pointers, the pointers whose index a session criterion
+// has (inRange), and the pointer indexes no criterion has.
 type completionEvidence struct {
 	plan      []prompts.EvidencePlanRow
 	pointers  []prompts.EvidencePointer
 	unbound   bool
+	inRange   []ACEvidenceArg
 	unmatched []int
 }
 
@@ -171,10 +173,12 @@ func buildCompletionEvidence(sess *session.Session, criteria []string, pointers 
 		ce.plan = append(ce.plan, prompts.EvidencePlanRow{EvidencePlanEntry: e, Pointer: where[e.CriterionIndex]})
 	}
 	for _, p := range pointers {
-		switch {
-		case p.CriterionIndex > len(criteria):
+		if p.CriterionIndex > len(criteria) {
 			ce.unmatched = append(ce.unmatched, p.CriterionIndex)
-		case !planned[p.CriterionIndex]:
+			continue
+		}
+		ce.inRange = append(ce.inRange, p)
+		if !planned[p.CriterionIndex] {
 			ce.pointers = append(ce.pointers, prompts.EvidencePointer{
 				CriterionIndex: p.CriterionIndex, Criterion: criteria[p.CriterionIndex-1], Where: p.Where,
 			})

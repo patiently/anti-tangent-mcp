@@ -2237,7 +2237,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	// Rulings and repeats see the reviewer's findings alone, before any server
 	// finding joins them.
 	reviewerFindings := dropUnrequestedBoundaryViolations(out.Result.Findings, len(spec.BoundaryRules) > 0, false)
-	keyUnresolvedPointers(reviewerFindings, spec.AcceptanceCriteria, acEvidence, review)
+	keyUnresolvedPointers(reviewerFindings, spec.AcceptanceCriteria, evidence.inRange, review)
 	reviewer, waived := waiveRuled(reviewerFindings, "", review.rulings, review.shown)
 	// A same_as naming a pre-task finding is captured here, before markRepeats
 	// clears same_as from every finding: the implementer never "answered" a

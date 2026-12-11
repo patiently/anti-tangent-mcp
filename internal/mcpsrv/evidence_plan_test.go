@@ -580,4 +580,10 @@ func TestValidateCompletion_AnOutOfRangePointerDoesNotKeyAFinding(t *testing.T) 
 		criteria = append(criteria, f.Criterion)
 	}
 	assert.Equal(t, []string{acEvidenceUnmatched}, criteria)
+
+	sess, ok := h.deps.Sessions.Get(pre.SessionID)
+	require.True(t, ok)
+	ce := buildCompletionEvidence(sess, []string{"AC one"}, []ACEvidenceArg{{CriterionIndex: 1, Where: "one.txt"}, {CriterionIndex: 2, Where: "benchmark.txt"}})
+	assert.Equal(t, []ACEvidenceArg{{CriterionIndex: 1, Where: "one.txt"}}, ce.inRange, "only in-range pointers reach the rekeyer")
+	assert.Equal(t, []int{2}, ce.unmatched)
 }
