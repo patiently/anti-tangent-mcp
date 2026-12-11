@@ -92,8 +92,9 @@ Everything extends paths that already exist. There are no new tools and no new p
    plan, with each criterion's `ac_evidence` pointer beside it.
    - When the kind of evidence the plan names for a criterion is present, and its pointer (if
      given) resolves to it, the reviewer must not raise `insufficient_evidence` for that criterion.
-   - Without a pointer, the exemption holds only when the planned evidence is a test result. For
-     any other kind (a diff, a doc or config change, command output) a criterion with no pointer
+   - Without a pointer, the exemption holds only when every piece of evidence the entry names is a
+     test result and all of it is present. An entry that also names a diff, a doc or config change
+     or command output is not bound without a pointer. For any other kind (a diff, a doc or config change, command output) a criterion with no pointer
      is not bound, and the reviewer judges `insufficient_evidence` for it as it would without the
      plan. A diff "of the planned kind" says nothing about whether it touches the criterion, and
      for a criterion that is not behaviour no other category catches an unrelated one; a test
@@ -102,6 +103,17 @@ Everything extends paths that already exist. There are no new tools and no new p
    - The reviewer may still raise `correctness`, `test_adequacy`, `missing_acceptance_criterion`
      or any other category for it.
    - A pointer that does not resolve draws a major `insufficient_evidence` that quotes the pointer.
+   - **Identity of an unresolved-pointer finding.** Rulings and repeat matching key a finding on
+     its category and criterion, so without more an unresolved-pointer finding would share its
+     identity with any other `insufficient_evidence` on that criterion: a ruling on "benchmark
+     output missing" would waive a later stale pointer, and a corrected pointer that still misses
+     would count as a repeat of the earlier one and escalate. So after the review, the server
+     gives each `insufficient_evidence` finding whose `evidence` quotes the `where` of a pointer
+     submitted on this call a criterion of its own, `ac_evidence <criterion_index>: <where>`, and
+     drops its `same_as` when that names a finding with a different criterion. The same pointer
+     missing again is then a repeat, a different pointer is a new finding, and a ruling on the
+     criterion's other evidence does not reach it. This runs before rulings are applied and
+     repeats are marked.
    - Rendering cases, each with its own golden file:
      - **plan stored:** the binding section, each entry with its matched pointer (or "no
        pointer");
@@ -334,6 +346,10 @@ acceptance criteria, because tests cannot produce them.
   the regression threshold, and need a ruling on whether baselines must match tiers. A separate
   `by_dispatch_tier` view gives the staged default its comparison and leaves cohorts, baselines and
   revisit signals as they are.
+- **An unresolved pointer is its own finding.** Added during review, at the maintainer's choice.
+  Keying it on the pointer it quotes keeps rulings and repeat escalation about the pointer, not
+  about the criterion's other evidence; the server derives the key because a finding has no
+  pointer field.
 - **An unpointed criterion is bound only on test evidence.** Added during review, at the
   maintainer's choice. Binding on the evidence kind alone let an unrelated diff stop
   `insufficient_evidence` for a criterion about docs or config, which no other category catches.
@@ -357,6 +373,13 @@ escalates and records, with frontier kept as the default.
   so the schema passes the OpenAI strict-mode invariants test, and is parsed by
   `verdict.ParsePre`. A reviewer response with `evidence_plan` absent, `[]` or malformed still
   parses. `check_progress` and `validate_completion` keep `schema.json`.
+- `pre.tmpl` tells the reviewer that the completion review honours a plan entry without a
+  pointer only when all its evidence is test results, and that any other evidence needs a pointer
+  that resolves to it.
+- An `insufficient_evidence` finding quoting a submitted pointer gets the criterion
+  `ac_evidence <criterion_index>: <where>` before rulings and repeats are applied. Tests show: a
+  ruling on that criterion's other `insufficient_evidence` does not waive it; the same pointer
+  unresolved again is a repeat; a different unresolved pointer on the same criterion is not.
 - `pre.tmpl` asks for one `evidence_plan` entry per acceptance criterion, and for a minor
   `ambiguous_spec` finding for each criterion it marks `provable_by_diff: false`. Golden files
   cover it.
