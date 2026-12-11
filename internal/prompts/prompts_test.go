@@ -209,7 +209,9 @@ func TestRenderPost(t *testing.T) {
 	golden(t, "post_basic", out.System+"\n---USER---\n"+out.User)
 }
 
-// TestRenderPost_EvidencePlan covers the four evidence renderings; the fifth,
+// TestRenderPost_EvidencePlan covers the evidence renderings, among them a
+// plan mixing a test-evidence and a diff-evidence criterion with no pointers,
+// where only the binding wording decides which one is bound; the last,
 // no plan and no pointers, is post_basic, which predates them.
 func TestRenderPost_EvidencePlan(t *testing.T) {
 	plan := []EvidencePlanRow{
@@ -218,6 +220,10 @@ func TestRenderPost_EvidencePlan(t *testing.T) {
 	}
 	withPointer := append([]EvidencePlanRow(nil), plan...)
 	withPointer[0].Pointer = "TestHealthReturns200 in handlers/health_test.go"
+	mixedKinds := []EvidencePlanRow{
+		plan[0],
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "README documents the /healthz route", Evidence: "a diff adding the /healthz entry to README.md", ProvableByDiff: true}},
+	}
 	pointers := []EvidencePointer{{CriterionIndex: 2, Criterion: "Responds in under 50ms p95", Where: "BenchmarkHealth output in test_evidence"}}
 	cases := []struct {
 		name string
@@ -225,6 +231,7 @@ func TestRenderPost_EvidencePlan(t *testing.T) {
 	}{
 		{"post_evidence_plan_with_pointers", func(in *PostInput) { in.EvidencePlan = withPointer }},
 		{"post_evidence_plan_no_pointers", func(in *PostInput) { in.EvidencePlan = plan }},
+		{"post_evidence_plan_mixed_kinds_no_pointers", func(in *PostInput) { in.EvidencePlan = mixedKinds }},
 		{"post_evidence_pointers_caller_attested", func(in *PostInput) { in.EvidencePointers = pointers }},
 		{"post_evidence_pointers_unbound", func(in *PostInput) {
 			in.Spec = session.TaskSpec{Title: "(lightweight task)", Goal: in.Summary}
