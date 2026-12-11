@@ -649,20 +649,15 @@ func unissuedLiteRulingsAdvisory(ids []string) verdict.Finding {
 // criterionOf returns the criterion of the shown finding or ruling with the
 // given ID, or "" when none has it.
 func (cr completionReview) criterionOf(id string) string {
+	byID := map[string]string{}
 	for _, p := range cr.prior {
-		if p.ID == id {
-			return p.Criterion
-		}
+		byID[p.ID] = p.Criterion
 	}
 	for _, f := range cr.preToVerify {
-		if f.ID == id {
-			return f.Criterion
-		}
+		byID[f.ID] = f.Criterion
 	}
 	for _, r := range cr.rulings {
-		if r.ID == id {
-			return r.Criterion
-		}
+		byID[r.ID] = r.Criterion
 	}
-	return ""
+	return byID[id]
 }

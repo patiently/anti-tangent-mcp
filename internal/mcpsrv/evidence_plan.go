@@ -252,9 +252,7 @@ func redispatchNextAction(tier string, triggers []string) string {
 // "ac_evidence <criterion_index>: <where>". Rulings and repeats key a finding
 // on its category and criterion, so without this an unresolved pointer would
 // share its identity with every other insufficient_evidence finding on the
-// criterion. When several pointers are quoted the longest where wins, then the
-// lowest criterion_index, since a short where is often a substring of a longer
-// one. A same_as naming a shown finding with a different criterion is
+// criterion. A same_as naming a shown finding with a different criterion is
 // cleared, so it cannot carry a ruling or repeat across that identity.
 func keyUnresolvedPointers(fs []verdict.Finding, pointers []ACEvidenceArg, cr completionReview) {
 	for i := range fs {
@@ -262,23 +260,39 @@ func keyUnresolvedPointers(fs []verdict.Finding, pointers []ACEvidenceArg, cr co
 		if f.Category != verdict.CategoryInsufficientEvidence {
 			continue
 		}
-		var best *ACEvidenceArg
-		for j := range pointers {
-			p := &pointers[j]
-			if !strings.Contains(f.Evidence, p.Where) {
-				continue
-			}
-			if best == nil || len(p.Where) > len(best.Where) ||
-				(len(p.Where) == len(best.Where) && p.CriterionIndex < best.CriterionIndex) {
-				best = p
-			}
-		}
-		if best == nil {
+		p, ok := quotedPointer(f.Evidence, pointers)
+		if !ok {
 			continue
 		}
-		f.Criterion = fmt.Sprintf("ac_evidence %d: %s", best.CriterionIndex, best.Where)
+		f.Criterion = fmt.Sprintf("ac_evidence %d: %s", p.CriterionIndex, p.Where)
 		if id := sameAsID(*f, cr.shown); id != "" && cr.criterionOf(id) != f.Criterion {
 			f.SameAs = nil
 		}
 	}
+}
+
+// quotedPointer returns the pointer whose where evidence quotes. When several
+// are quoted the longest where wins, then the lowest criterion_index, since a
+// short where is often a substring of a longer one.
+func quotedPointer(evidence string, pointers []ACEvidenceArg) (ACEvidenceArg, bool) {
+	var best ACEvidenceArg
+	found := false
+	for _, p := range pointers {
+		if !strings.Contains(evidence, p.Where) {
+			continue
+		}
+		if !found || longerOrLower(p, best) {
+			best, found = p, true
+		}
+	}
+	return best, found
+}
+
+// longerOrLower reports whether p outranks q: a longer where, or an equal one
+// with a lower criterion_index.
+func longerOrLower(p, q ACEvidenceArg) bool {
+	if len(p.Where) != len(q.Where) {
+		return len(p.Where) > len(q.Where)
+	}
+	return p.CriterionIndex < q.CriterionIndex
 }
