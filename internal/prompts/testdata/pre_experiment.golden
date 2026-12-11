@@ -109,7 +109,7 @@ This finding is minor because that is the severity it is worth, not because it i
 
 ### Evidence plan
 
-Return `evidence_plan` with one entry per acceptance criterion above, in order, and `[]` when there are none. The completion review is held to this plan: when the evidence an entry names is present, it may not ask for more under `insufficient_evidence`. So name evidence a reviewer can check, and no more than the criterion needs.
+Return `evidence_plan` with one entry per acceptance criterion above, in order, and `[]` when there are none. The completion review is held to this plan: when the evidence an entry names is present, it may not ask for more under `insufficient_evidence`. It honours an entry without the implementer's pointer only when all its evidence is test results; any other evidence needs a pointer that resolves to it. So name evidence a reviewer can check, and no more than the criterion needs.
 
 - `criterion_index`: the criterion's number in the list above.
 - `evidence`: what completion will accept for it, concretely — for example "a test that fails when X breaks, with its run output in `test_evidence`", or "the diff to `path/file`". Name the kind of evidence, not the implementation.

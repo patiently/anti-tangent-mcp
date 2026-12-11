@@ -54,7 +54,7 @@ The implementer gave no pointer for these criteria: 2.
 This plan limits `insufficient_evidence` as follows:
 
 - With a pointer: when the kind of evidence an entry plans for is present in the submission and the criterion's pointer resolves to it, do not raise `insufficient_evidence` for that criterion. A pointer that does not resolve to anything in the submitted evidence draws a `severity: major` `insufficient_evidence` finding whose `evidence` quotes the pointer. It does so even when other evidence addresses the criterion: for a planned criterion this rule takes precedence over the severity guidance below.
-- Without a pointer: when an entry plans a test result and that test result is present in the submission, do not raise `insufficient_evidence` for that criterion. A criterion whose planned evidence is any other kind (a diff, a doc or config change, command output) and that has no pointer is not bound: judge `insufficient_evidence` for it exactly as you would without the plan.
+- Without a pointer: when every piece of evidence an entry plans is a test result and all of it is present in the submission, do not raise `insufficient_evidence` for that criterion. An entry that plans any other kind of evidence (a diff, a doc or config change, command output), alone or beside a test result, is not bound for a criterion with no pointer: judge `insufficient_evidence` for it exactly as you would without the plan.
 - Every other category stays open: raise `correctness`, `test_adequacy`, `missing_acceptance_criterion` or any other finding for a planned criterion exactly as you would without the plan.
 
 ## Implementer's summary
