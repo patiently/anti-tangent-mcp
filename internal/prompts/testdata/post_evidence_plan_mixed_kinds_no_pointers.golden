@@ -40,8 +40,8 @@ The pre-task review set the evidence below for these acceptance criteria, number
 
 - Criterion 1: Returns 200 OK with body "ok"
   Planned evidence: a test asserting status and body, with its run in test_evidence
-- Criterion 2: README documents the /healthz route
-  Planned evidence: a diff adding the /healthz entry to README.md
+- Criterion 2: Responds in under 50ms p95
+  Planned evidence: the p95 line from a `go test -bench BenchmarkHealth` run in command output
 
 The implementer gave no pointer for these criteria: 1, 2.
 

@@ -222,7 +222,7 @@ func TestRenderPost_EvidencePlan(t *testing.T) {
 	withPointer[0].Pointer = "TestHealthReturns200 in handlers/health_test.go"
 	mixedKinds := []EvidencePlanRow{
 		plan[0],
-		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "README documents the /healthz route", Evidence: "a diff adding the /healthz entry to README.md", ProvableByDiff: true}},
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "Responds in under 50ms p95", Evidence: "the p95 line from a `go test -bench BenchmarkHealth` run in command output", ProvableByDiff: true}},
 	}
 	pointers := []EvidencePointer{{CriterionIndex: 2, Criterion: "Responds in under 50ms p95", Where: "BenchmarkHealth output in test_evidence"}}
 	cases := []struct {
