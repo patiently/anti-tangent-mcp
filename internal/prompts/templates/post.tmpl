@@ -128,7 +128,7 @@ The pre-task review set the evidence below for these acceptance criteria, number
 
 {{end}}{{with .PlanRowsWithoutPointer}}The implementer gave no pointer for these criteria: {{range $i, $r := .}}{{if $i}}, {{end}}{{$r.CriterionIndex}}{{end}}.
 
-{{end}}This plan binds `insufficient_evidence` for these criteria:
+{{end}}This plan limits `insufficient_evidence` as follows:
 
 - With a pointer: when the kind of evidence an entry plans for is present in the submission and the criterion's pointer resolves to it, do not raise `insufficient_evidence` for that criterion. A pointer that does not resolve to anything in the submitted evidence draws a `severity: major` `insufficient_evidence` finding whose `evidence` quotes the pointer. It does so even when other evidence addresses the criterion: for a planned criterion this rule takes precedence over the severity guidance below.
 - Without a pointer: when an entry plans a test result and that test result is present in the submission, do not raise `insufficient_evidence` for that criterion. A criterion whose planned evidence is any other kind (a diff, a doc or config change, command output) and that has no pointer is not bound: judge `insufficient_evidence` for it exactly as you would without the plan.
