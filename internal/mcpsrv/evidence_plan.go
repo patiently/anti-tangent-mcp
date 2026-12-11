@@ -289,16 +289,22 @@ func keyUnresolvedPointers(fs []verdict.Finding, criteria []string, pointers []A
 			}
 			continue
 		}
-		if quotesAnyPointer(f.Evidence, pointers) {
-			continue
+		if !quotesAnyPointer(f.Evidence, pointers) {
+			dropStalePointerSameAs(f, n, where, cr)
 		}
-		id := sameAsID(*f, cr.shown)
-		if id == "" || !strings.HasPrefix(cr.criterionOf(id), "ac_evidence ") {
-			continue
-		}
-		if !ok || cr.criterionOf(id) != pointerKey(n, w) {
-			f.SameAs = nil
-		}
+	}
+}
+
+// dropStalePointerSameAs clears f's same_as when it names a shown finding keyed
+// on a pointer other than the one criterion n points at now, or when n has no
+// pointer on this call.
+func dropStalePointerSameAs(f *verdict.Finding, n int, where map[int]string, cr completionReview) {
+	id := sameAsID(*f, cr.shown)
+	if id == "" || !strings.HasPrefix(cr.criterionOf(id), "ac_evidence ") {
+		return
+	}
+	if w, ok := where[n]; !ok || cr.criterionOf(id) != pointerKey(n, w) {
+		f.SameAs = nil
 	}
 }
 
