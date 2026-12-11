@@ -92,6 +92,13 @@ Everything extends paths that already exist. There are no new tools and no new p
    plan, with each criterion's `ac_evidence` pointer beside it.
    - When the kind of evidence the plan names for a criterion is present, and its pointer (if
      given) resolves to it, the reviewer must not raise `insufficient_evidence` for that criterion.
+   - Without a pointer, the exemption holds only when the planned evidence is a test result. For
+     any other kind (a diff, a doc or config change, command output) a criterion with no pointer
+     is not bound, and the reviewer judges `insufficient_evidence` for it as it would without the
+     plan. A diff "of the planned kind" says nothing about whether it touches the criterion, and
+     for a criterion that is not behaviour no other category catches an unrelated one; a test
+     result does not have that gap, since `test_adequacy` checks what the test covers. The
+     implementer clause already asks for one pointer per criterion.
    - The reviewer may still raise `correctness`, `test_adequacy`, `missing_acceptance_criterion`
      or any other category for it.
    - A pointer that does not resolve draws a major `insufficient_evidence` that quotes the pointer.
@@ -225,7 +232,7 @@ Everything extends paths that already exist. There are no new tools and no new p
 | `dispatch_tier` absent | No tier section, no `tier_underprovisioned`, today's escalation. |
 | `ac_evidence` over its caps, `criterion_index` below 1, or carrying control, format or line-separator characters | The call is rejected with a Go error from `normalizeACEvidence`. |
 | `ac_evidence` entry whose `criterion_index` exceeds the session's acceptance-criteria count | Left out of the prompt. One aggregated minor finding per call (`category: other`, `criterion: ac_evidence_unmatched`) lists them. It is appended after `FinalizeVerdict`, so it cannot trigger `noise_cluster` or change the verdict. |
-| Plan present, no `ac_evidence` | The binding still applies. The reviewer checks the plan's evidence kinds against what was submitted. |
+| Plan present, no `ac_evidence` | The binding still applies to criteria whose planned evidence is a test result. The reviewer checks the plan's evidence kinds against what was submitted; criteria planned on any other kind of evidence are not bound. |
 | Session with acceptance criteria but an empty plan, pointers given | No binding section; matched pointers render under "Evidence pointers (caller-attested)". |
 | Lightweight completion (no session) | No plan and no tier. Every pointer renders under "Evidence pointers (unbound)"; no `ac_evidence_unmatched` finding. |
 | Controller ruling on a finding | Unchanged. A ruling waives as today; the plan does not override it. |
@@ -327,6 +334,11 @@ acceptance criteria, because tests cannot produce them.
   the regression threshold, and need a ruling on whether baselines must match tiers. A separate
   `by_dispatch_tier` view gives the staged default its comparison and leaves cohorts, baselines and
   revisit signals as they are.
+- **An unpointed criterion is bound only on test evidence.** Added during review, at the
+  maintainer's choice. Binding on the evidence kind alone let an unrelated diff stop
+  `insufficient_evidence` for a criterion about docs or config, which no other category catches.
+  Requiring the pointer for those criteria closes that without binding on whether the evidence
+  "addresses" the criterion, which would let the reviewer move the goalposts again.
 - **The tier view groups by the tier that completed the task.** Added during review, at the
   maintainer's choice, after a redispatch that validated but never completed was shown to count
   the earlier cheap result under frontier. The row keeps the latest dispatched tier for reporting
@@ -360,7 +372,11 @@ escalates and records, with frontier kept as the default.
   or line-separator characters. A call that breaks any of these is rejected with an error.
 - With a stored plan, `post.tmpl` renders an "Evidence plan (binding)" section. It lists each
   plan entry with its matching `ac_evidence` pointer and instructs the reviewer as follows:
-  - Do not raise `insufficient_evidence` for a criterion whose planned evidence is present.
+  - Do not raise `insufficient_evidence` for a criterion whose planned evidence is present and
+    whose pointer, if given, resolves to it. With no pointer this holds only when the planned
+    evidence is a test result; a criterion planned on any other kind of evidence and given no
+    pointer is not bound. A golden file covers a plan with a test-evidence and a
+    non-test-evidence criterion, neither with a pointer.
   - Raise a major `insufficient_evidence` quoting any pointer that does not resolve.
   - Other categories remain open.
 
