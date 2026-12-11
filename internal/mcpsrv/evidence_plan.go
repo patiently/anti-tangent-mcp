@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -303,7 +304,7 @@ func keyOnPointer(f *verdict.Finding, n int, where string, cr completionReview) 
 // pointer on this call.
 func dropStalePointerSameAs(f *verdict.Finding, n int, where map[int]string, cr completionReview) {
 	id := sameAsID(*f, cr.shown)
-	if id == "" || !strings.HasPrefix(cr.criterionOf(id), "ac_evidence ") {
+	if id == "" || !isPointerKey(cr.criterionOf(id)) {
 		return
 	}
 	if w, ok := where[n]; !ok || cr.criterionOf(id) != pointerKey(n, w) {
@@ -319,6 +320,21 @@ func dropStalePointerSameAs(f *verdict.Finding, n int, where map[int]string, cr 
 func pointerKey(n int, where string) string {
 	sum := sha256.Sum256([]byte(where))
 	return fmt.Sprintf("ac_evidence %d: %s [%x]", n, where, sum[:8])
+}
+
+// pointerKeyShape matches pointerKey's output; isPointerKey also checks the
+// digest, so an ordinary criterion that merely starts "ac_evidence " is not
+// taken for one.
+var pointerKeyShape = regexp.MustCompile(`^ac_evidence ([1-9][0-9]*): (.*) \[[0-9a-f]{16}\]$`)
+
+// isPointerKey reports whether criterion is a key pointerKey built.
+func isPointerKey(criterion string) bool {
+	m := pointerKeyShape.FindStringSubmatch(criterion)
+	if m == nil {
+		return false
+	}
+	n, err := strconv.Atoi(m[1])
+	return err == nil && pointerKey(n, m[2]) == criterion
 }
 
 // quotesAnyPointer reports whether evidence quotes the where of any pointer.

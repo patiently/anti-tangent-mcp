@@ -588,23 +588,24 @@ func TestValidateCompletion_AnOutOfRangePointerDoesNotKeyAFinding(t *testing.T) 
 // finding about the criterion's other evidence is untouched.
 func TestValidateCompletion_APointerRulingReachesOnlyItsOwnPointer(t *testing.T) {
 	for _, tc := range []struct {
-		name, ruledWhere, nowWhere string
-		ordinary, waived           bool
+		name, ruledWhere, nowWhere, ordinary string
+		waived                               bool
 	}{
-		{"pointer changed", "missing-a.txt", "missing-b.txt", false, false},
-		{"same pointer", "missing-a.txt", "missing-a.txt", false, true},
-		{"criterion no longer has a pointer", "missing-a.txt", "", false, false},
-		{"link to an ordinary-criterion ruling", "", "missing-b.txt", true, true},
+		{"pointer changed", "missing-a.txt", "missing-b.txt", "", false},
+		{"same pointer", "missing-a.txt", "missing-a.txt", "", true},
+		{"criterion no longer has a pointer", "missing-a.txt", "", "", false},
+		{"link to an ordinary-criterion ruling", "", "missing-b.txt", "AC one", true},
+		{"link to an ordinary criterion shaped like a key", "", "missing-b.txt", "ac_evidence 1: notes [0000000000000000]", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, rv := newRulingsHandlers(t)
 			sid := startPlannedTask(t, h, rv, "")
-			firstArgs, firstEvidence := completionCallArgs(sid), "benchmark output missing"
-			if !tc.ordinary {
-				firstArgs, firstEvidence = pointerArgs(sid, tc.ruledWhere), "pointer "+tc.ruledWhere+" resolves to nothing"
+			firstArgs, firstCriterion, firstEvidence := completionCallArgs(sid), tc.ordinary, "benchmark output missing"
+			if tc.ordinary == "" {
+				firstArgs, firstCriterion, firstEvidence = pointerArgs(sid, tc.ruledWhere), "AC one", "pointer "+tc.ruledWhere+" resolves to nothing"
 			}
 			first := completeWith(t, h, rv, firstArgs,
-				reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", firstEvidence, "")))
+				reviewerFindingsResp(findingObj("major", "insufficient_evidence", firstCriterion, firstEvidence, "")))
 			require.Len(t, first.Findings, 1)
 			ruled := first.Findings[0].ID
 
