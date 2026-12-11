@@ -114,6 +114,17 @@ Everything extends paths that already exist. There are no new tools and no new p
      missing again is then a repeat, a different pointer is a new finding, and a ruling on the
      criterion's other evidence does not reach it. This runs before rulings are applied and
      repeats are marked.
+     - **Quoting is whole-value.** A finding quotes a `where` only where that value appears with
+       no path character (letter, digit, `.`, `/`, `\`, `-`, `_`) directly before or after it, so
+       a finding quoting `missing-a.txt` does not quote `a.txt`.
+     - **A pointer ruling reaches only its own pointer.** An `insufficient_evidence` finding that
+       quotes no submitted pointer keeps its criterion. If its `same_as` names a shown finding
+       whose criterion is a pointer key (`ac_evidence …`), the server keeps that `same_as` only
+       when it is the key the finding's own criterion's current pointer would get, and drops it
+       otherwise, including when the criterion has no pointer on this call or matches no single
+       criterion. A `same_as` naming a finding with an ordinary criterion is left alone. So a
+       ruling on an earlier pointer cannot waive a gap after the pointer changed, while a link to
+       the same pointer, or to a finding about the criterion's other evidence, survives.
    - Rendering cases, each with its own golden file:
      - **plan stored:** the binding section, each entry with its matched pointer (or "no
        pointer");
@@ -379,7 +390,9 @@ escalates and records, with frontier kept as the default.
 - An `insufficient_evidence` finding quoting a submitted pointer gets the criterion
   `ac_evidence <criterion_index>: <where>` before rulings and repeats are applied. Tests show: a
   ruling on that criterion's other `insufficient_evidence` does not waive it; the same pointer
-  unresolved again is a repeat; a different unresolved pointer on the same criterion is not.
+  unresolved again is a repeat; a different unresolved pointer on the same criterion is not; a
+  finding quoting `missing-a.txt` is not keyed to a pointer `a.txt`; and a finding quoting no
+  pointer whose `same_as` names a ruled finding keyed to an earlier pointer is not waived by it.
 - `pre.tmpl` asks for one `evidence_plan` entry per acceptance criterion, and for a minor
   `ambiguous_spec` finding for each criterion it marks `provable_by_diff: false`. Golden files
   cover it.
