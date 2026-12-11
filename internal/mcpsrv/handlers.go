@@ -162,26 +162,49 @@ func validateTaskSpecTool() *mcp.Tool {
 	}
 }
 
-func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest, args ValidateTaskSpecArgs) (*mcp.CallToolResult, Envelope, error) {
+func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest, args ValidateTaskSpecArgs) (_ *mcp.CallToolResult, retEnv Envelope, retErr error) {
+	// One stderr summary line per call, on exit so it carries the verdict and
+	// the duration, registered before the first return so every exit logs.
+	// Each early return sets logOutcome; any other error exit logs "error".
+	start := time.Now()
+	logOutcome := "success"
+	defer func() {
+		if retErr != nil && logOutcome == "success" {
+			logOutcome = "error"
+		}
+		slog.Info("validate_task_spec",
+			slog.String("tool", "validate_task_spec"),
+			slog.String("session_id", retEnv.SessionID),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+			slog.String("verdict", retEnv.Verdict),
+			slog.String("outcome", logOutcome),
+		)
+	}()
+
 	if args.TaskTitle == "" || args.Goal == "" {
+		logOutcome = "validation_error"
 		return nil, Envelope{}, errors.New("task_title and goal are required")
 	}
 	if !scorecard.ValidModelString(strings.TrimSpace(args.ImplementerModel)) {
+		logOutcome = "validation_error"
 		return nil, Envelope{}, errors.New("implementer_model must be at most 100 characters with no control character")
 	}
 
 	inputs, err := normalizeTaskSpecInputs(args, h.deps.Cfg.MaxPayloadBytes)
 	if err != nil {
+		logOutcome = "validation_error"
 		return nil, Envelope{}, err
 	}
 
 	contextFiles, _, cerr := resolveContextPaths(args.ContextPaths, h.deps.Cfg)
 	if cerr != nil {
+		logOutcome = "context_paths_error"
 		return h.rejectTaskSpecContextPaths(cerr)
 	}
 
 	resolved, err := h.taskSpecAgentNetwork(args)
 	if err != nil {
+		logOutcome = "validation_error"
 		return nil, Envelope{}, err
 	}
 	mode, modeFindings := resolved.mode, resolved.notes

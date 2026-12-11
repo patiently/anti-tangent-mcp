@@ -101,6 +101,54 @@ func TestValidateTaskSpec_DegradedEvidencePlanLogsOneWarning(t *testing.T) {
 	}
 }
 
+// Every validate_task_spec call, an argument error included, logs one
+// summary line on exit with its outcome, verdict and duration.
+func TestValidateTaskSpec_EmitsOneExitLogLinePerCall(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		args                     ValidateTaskSpecArgs
+		wantOutcome, wantVerdict string
+		wantSession              bool
+	}{
+		{"success", ValidateTaskSpecArgs{TaskTitle: "T", Goal: "G", AcceptanceCriteria: twoACs}, "success", "pass", true},
+		{"argument error", ValidateTaskSpecArgs{TaskTitle: "T"}, "validation_error", "", false},
+		{"unresolvable context_paths", ValidateTaskSpecArgs{TaskTitle: "T", Goal: "G", ContextPaths: []string{filepath.Join(t.TempDir(), "missing.md")}}, "context_paths_error", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			h, rv := newRulingsHandlers(t)
+			rv.resp = preResp("", `[{"criterion_index":1,"evidence":"a","provable_by_diff":true},{"criterion_index":2,"evidence":"b","provable_by_diff":true}]`)
+			_, env, _ := h.ValidateTaskSpec(context.Background(), nil, tc.args)
+
+			var lines []map[string]any
+			for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+				var rec map[string]any
+				require.NoError(t, json.Unmarshal([]byte(line), &rec), line)
+				if rec["msg"] == "validate_task_spec" {
+					lines = append(lines, rec)
+				}
+			}
+			require.Len(t, lines, 1, buf.String())
+			rec := lines[0]
+			assert.Equal(t, "INFO", rec["level"])
+			assert.Equal(t, "validate_task_spec", rec["tool"])
+			assert.Equal(t, tc.wantOutcome, rec["outcome"])
+			assert.Equal(t, tc.wantVerdict, rec["verdict"])
+			assert.Contains(t, rec, "duration_ms")
+			if tc.wantSession {
+				assert.Equal(t, env.SessionID, rec["session_id"])
+				assert.NotEmpty(t, env.SessionID)
+			} else {
+				assert.Equal(t, "", rec["session_id"])
+			}
+		})
+	}
+}
+
 func TestValidateTaskSpec_DispatchTier(t *testing.T) {
 	t.Run("trimmed, lower-cased and stored", func(t *testing.T) {
 		h, rv := newRulingsHandlers(t)
