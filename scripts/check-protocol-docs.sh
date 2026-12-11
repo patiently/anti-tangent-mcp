@@ -45,5 +45,26 @@ for s in "${sections[@]}"; do
   fi
 done
 
+# --- dispatch tier and evidence plan text --------------------------------
+# The tier rule lives in one place, and the implementer clause a controller
+# pastes into every dispatch must name each argument and stop signal the
+# server's evidence plan and tier escalation rely on.
+n=$(grep -hc '^### Which tier an implementer earns$' docs/protocol/*.md | awk '{s+=$1} END{print s+0}')
+if [ "$n" != "1" ]; then
+  echo "::error::heading 'Which tier an implementer earns' appears $n times across docs/protocol/ (expected exactly 1)"
+  fail=1
+fi
+clause=$(awk '/^### 4\.2 /{in42=1; next} in42 && /^```markdown$/ && !open{open=1; next} open && /^```$/{exit} open{print}' docs/protocol/implementer.md)
+if [ -z "$clause" ]; then
+  echo "::error file=docs/protocol/implementer.md::no fenced clause found under §4.2"
+  fail=1
+fi
+for term in dispatch_tier evidence_plan ac_evidence tier_underprovisioned redispatch_tier; do
+  if ! grep -qF "$term" <<<"$clause"; then
+    echo "::error file=docs/protocol/implementer.md::§4.2 fenced clause does not mention $term"
+    fail=1
+  fi
+done
+
 [ "$fail" -eq 0 ] && echo "✓ protocol docs OK"
 exit "$fail"

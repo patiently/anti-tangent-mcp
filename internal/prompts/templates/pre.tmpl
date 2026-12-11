@@ -4,7 +4,7 @@ Title: {{.Spec.Title}}
 Goal: {{.Spec.Goal}}
 
 Acceptance criteria:
-{{range .Spec.AcceptanceCriteria}}- {{.}}
+{{range $i, $c := .Spec.AcceptanceCriteria}}{{inc $i}}. {{indentCont (inc $i) $c}}
 {{end}}
 Non-goals:
 {{range .Spec.NonGoals}}- {{.}}
@@ -143,6 +143,20 @@ Check the task spec against the boundary rules above. Report an acceptance crite
 
 {{end -}}
 {{template "plan_lean_rules" .}}
+### Evidence plan
+
+Return `evidence_plan` with one entry per acceptance criterion above, in order, and `[]` when there are none. The completion review is held to this plan: when the evidence an entry names is present, it may not ask for more under `insufficient_evidence`. It honours an entry without the implementer's pointer only when all its evidence is test results; any other evidence needs a pointer that resolves to it. So name evidence a reviewer can check, and no more than the criterion needs.
+
+- `criterion_index`: the criterion's number in the list above.
+- `evidence`: what completion will accept for it, concretely — for example "a test that fails when X breaks, with its run output in `test_evidence`", or "the diff to `path/file`". Name the kind of evidence, not the implementation.
+- `provable_by_diff`: `false` when no diff or test output can show the criterion — "committed with a trailer", "force-pushed", "posted the reply". For each such criterion also emit a `severity: minor` `category: ambiguous_spec` finding quoting the criterion, whose suggestion is to move it to Verification or to name the command output that would prove it (for example `git log -1 --format=%B`); put that output in the entry's `evidence`.
+{{if .TierRuleOn}}
+### Implementer tier
+
+The implementer was dispatched on the `{{.DispatchTier}}` tier, a cheaper model than frontier. The controller's rule: `cheap` is for a review or CodeRabbit fix round on an open pull request, with at most 4 acceptance criteria, that does not meet the COMPLEX bar; `frontier` is for everything else. The COMPLEX bar is a named failure mode reaching a real user plus reasoning a cheaper model is weaker at: concurrency, wall-clock timing, a security boundary. `standard` sits between them.
+
+When this spec needs a higher tier than `{{.DispatchTier}}` — it meets the COMPLEX bar, or{{if eq .DispatchTier "cheap"}} is not a fix round, or has more than 4 acceptance criteria, or{{end}} its work needs reasoning this tier is weaker at — emit one finding with `severity: major`, `category: other`, `criterion: tier_underprovisioned`, `evidence` saying which part of the spec needs it, and `suggestion` naming the tier it needs ({{if eq .DispatchTier "cheap"}}`standard` or `frontier`{{else}}`frontier`{{end}}). Do not emit it for a spec this tier can implement.
+{{end}}
 Set `same_as` to null on every finding.
 
 Respond with the verdict JSON only.

@@ -645,3 +645,19 @@ func unissuedLiteRulingsAdvisory(ids []string) verdict.Finding {
 		"These controller_rulings ids were not returned by an earlier validate_completion on this task, so they were ignored: "+strings.Join(ids, ", ")+".",
 		"Rule only on ids a validate_completion response for this task showed.")
 }
+
+// criterionOf returns the criterion of the shown finding or ruling with the
+// given ID, or "" when none has it.
+func (cr completionReview) criterionOf(id string) string {
+	byID := map[string]string{}
+	for _, p := range cr.prior {
+		byID[p.ID] = p.Criterion
+	}
+	for _, f := range cr.preToVerify {
+		byID[f.ID] = f.Criterion
+	}
+	for _, r := range cr.rulings {
+		byID[r.ID] = r.Criterion
+	}
+	return byID[id]
+}

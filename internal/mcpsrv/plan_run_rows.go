@@ -286,6 +286,7 @@ func (h *handlers) recordCompletionRow(sess *session.Session, env Envelope, cs *
 	base := update
 	update = func(row *planrun.TaskRow) {
 		base(row)
+		row.CompletionTier = sess.DispatchTier
 		if sess.ImplementerModel != "" {
 			row.ImplementerModel = sess.ImplementerModel
 		}
@@ -371,13 +372,19 @@ func withRateDigest(update func(*planrun.TaskRow), rd *ratedigest.Digest) func(*
 // recordTaskSpecRow records a validate_task_spec review on the row of the
 // session it created: the plan run's row when the call named a run, else the
 // session's own row. Both count one attempt and log the call, so the two kinds
-// of run are counted alike.
+// of run are counted alike. The row takes the session's dispatch tier, empty
+// included, so it never shows the tier of an earlier session on the same task.
 func (h *handlers) recordTaskSpecRow(env *Envelope, planRunID string, taskRef planrun.TaskRef, attachedByTitle bool) {
 	call := callFromEnvelope("validate_task_spec", *env)
+	var tier string
+	if sess, ok := h.deps.Sessions.Get(env.SessionID); ok {
+		tier = sess.DispatchTier
+	}
 	if planRunID == "" {
 		h.recordSessionRow(env.SessionID, func(row *planrun.TaskRow) {
 			row.PreVerdict = env.Verdict
 			row.Attempts++
+			row.DispatchTier = tier
 			row.AppendCall(call)
 		})
 		return
@@ -394,7 +401,10 @@ func (h *handlers) recordTaskSpecRow(env *Envelope, planRunID string, taskRef pl
 		}
 		return
 	}
-	if logged, ok := h.deps.PlanRuns.UpdateRow(planRunID, env.SessionID, func(r *planrun.TaskRow) { r.AppendCall(call) }); ok {
+	if logged, ok := h.deps.PlanRuns.UpdateRow(planRunID, env.SessionID, func(r *planrun.TaskRow) {
+		r.DispatchTier = tier
+		r.AppendCall(call)
+	}); ok {
 		row = logged
 	}
 	h.appendPlanLedger(planRunID, row)

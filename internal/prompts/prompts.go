@@ -115,6 +115,15 @@ type PreInput struct {
 	// identically. See PlanInput's fields of the same names.
 	ContextFiles      []ContextFile
 	ContextFilesNonce string
+	// DispatchTier is the implementer's tier: cheap, standard, frontier or
+	// empty.
+	DispatchTier string
+}
+
+// TierRuleOn reports whether the prompt shows the tier rule: only a tier below
+// frontier can be underprovisioned.
+func (in PreInput) TierRuleOn() bool {
+	return in.DispatchTier == "cheap" || in.DispatchTier == "standard"
 }
 
 // RigidityOn lets the shared plan_lean_rules partial ask a task-spec render
@@ -242,6 +251,30 @@ type PostInput struct {
 	// empty, RenderPost derives it from the files.
 	ContextFiles      []ContextFile
 	ContextFilesNonce string
+	// EvidencePlan is the session's evidence plan with each entry's pointer;
+	// it renders the binding section. EvidencePointers are the pointers no
+	// plan entry took, rendered under a non-binding heading that
+	// EvidencePointersUnbound picks: unbound for a call with no session, so no
+	// criteria to match, caller-attested otherwise.
+	EvidencePlan            []EvidencePlanRow
+	EvidencePointers        []EvidencePointer
+	EvidencePointersUnbound bool
+}
+
+// EvidencePlanRow is one evidence plan entry as the completion prompt shows
+// it. Pointer is the implementer's ac_evidence for the criterion, or empty.
+type EvidencePlanRow struct {
+	verdict.EvidencePlanEntry
+	Pointer string
+}
+
+// EvidencePointer is one ac_evidence entry: the implementer's pointer to the
+// evidence for a criterion, caller-attested. Criterion is the criterion's text,
+// empty when no criterion has that index.
+type EvidencePointer struct {
+	CriterionIndex int
+	Criterion      string
+	Where          string
 }
 
 type PlanInput struct {
@@ -371,6 +404,42 @@ func (in PostInput) TestLedgerFence() string {
 	}
 	for _, d := range in.TestsDeclined {
 		parts = append(parts, oneLine(d.Test), oneLine(d.Reason))
+	}
+	return fence(parts...)
+}
+
+// PlanRowsWithPointer returns the evidence plan rows the implementer gave a
+// pointer for; only these go inside the caller-attested pointer fence.
+func (in PostInput) PlanRowsWithPointer() []EvidencePlanRow {
+	return planRowsByPointer(in.EvidencePlan, true)
+}
+
+// PlanRowsWithoutPointer returns the evidence plan rows with no pointer,
+// which the prompt names outside the fence.
+func (in PostInput) PlanRowsWithoutPointer() []EvidencePlanRow {
+	return planRowsByPointer(in.EvidencePlan, false)
+}
+
+func planRowsByPointer(rows []EvidencePlanRow, withPointer bool) []EvidencePlanRow {
+	var out []EvidencePlanRow
+	for _, r := range rows {
+		if (r.Pointer != "") == withPointer {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// EvidencePointerFence returns one delimiter safe for the evidence pointer
+// blocks: it is longer than any backtick run in a value either block renders,
+// measured after the one-line collapse the template applies.
+func (in PostInput) EvidencePointerFence() string {
+	parts := make([]string, 0, len(in.EvidencePlan)+2*len(in.EvidencePointers))
+	for _, r := range in.EvidencePlan {
+		parts = append(parts, oneLine(r.Pointer))
+	}
+	for _, p := range in.EvidencePointers {
+		parts = append(parts, oneLine(p.Criterion), oneLine(p.Where))
 	}
 	return fence(parts...)
 }
@@ -779,14 +848,6 @@ func RenderExtract(in ExtractInput) (Output, error) {
 	return Output{System: systemPrompt, User: body, UserSuffix: body}, nil
 }
 
-// render parses the whole embedded template set and executes the named one.
-//
-// The full set (rather than just the named file) is parsed because the plan
-// templates share the "plan_rules" partial — the reviewer ground rules were
-// previously duplicated verbatim across all three, which is how a posture
-// edit drifts. Parsing eight small templates costs microseconds and always
-// precedes an HTTP call to a reviewer LLM, so the waste is unmeasurable next
-// to what it prevents.
 // templateFuncs are the helpers the templates call. Everything here computes
 // prompt STRUCTURE from untrusted content, which is why it lives in Go and
 // not in the templates: a template cannot measure the value it interpolates.
@@ -796,8 +857,34 @@ var templateFuncs = template.FuncMap{
 	"fenceFiles": fenceFiles,
 	"oneLine":    oneLine,
 	"inc":        func(i int) int { return i + 1 },
+	"indentCont": indentContinuation,
 }
 
+// indentContinuation indents every non-blank line after the first of list
+// item n by the width of its "n. " marker, so a multi-line item's later lines
+// stay under its text instead of reading as items of their own. A CRLF or a
+// bare CR breaks the line as LF does, and is written back as LF.
+func indentContinuation(n int, s string) string {
+	pad := strings.Repeat(" ", len(strconv.Itoa(n))+len(". "))
+	lines := strings.Split(crlfToLF.Replace(s), "\n")
+	for i := 1; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "" {
+			lines[i] = pad + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+var crlfToLF = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// render parses the whole embedded template set and executes the named one.
+//
+// The full set (rather than just the named file) is parsed because the plan
+// templates share the "plan_rules" partial, which keeps one copy of the
+// reviewer ground rules so no template's posture drifts from the others.
+// Parsing eight small templates costs microseconds and always precedes an
+// HTTP call to a reviewer LLM, so the waste is unmeasurable next to what it
+// prevents.
 func render(name string, data any) (string, error) {
 	tmpl, err := template.New("prompts").Funcs(templateFuncs).ParseFS(templatesFS, "templates/*.tmpl")
 	if err != nil {

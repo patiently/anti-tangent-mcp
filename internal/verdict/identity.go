@@ -16,11 +16,11 @@ var (
 	displayIDRe     = regexp.MustCompile(`^f_[0-9a-f]{8}(-([2-9]|[1-9][0-9]+))?$`)
 )
 
-// normalizeKey lowercases s, collapses each run of whitespace to one space,
+// NormalizeKey lowercases s, collapses each run of whitespace to one space,
 // and strips surrounding space and trailing '.', ':', ';' and ',', so a
 // reviewer restating a criterion with different case, spacing or closing
 // punctuation keeps its fingerprint.
-func normalizeKey(s string) string {
+func NormalizeKey(s string) string {
 	s = strings.TrimSpace(keyWhitespaceRe.ReplaceAllString(strings.ToLower(s), " "))
 	for {
 		t := strings.TrimSpace(strings.TrimRight(s, ".:;,"))
@@ -38,7 +38,7 @@ func normalizeKey(s string) string {
 // prefix, because renumbering a plan would otherwise change the fingerprint of
 // every task after an insertion.
 func Fingerprint(category Category, taskKey, criterion string) string {
-	sum := sha256.Sum256([]byte(string(category) + "\x1f" + normalizeKey(taskKey) + "\x1f" + normalizeKey(criterion)))
+	sum := sha256.Sum256([]byte(string(category) + "\x1f" + NormalizeKey(taskKey) + "\x1f" + NormalizeKey(criterion)))
 	return "f_" + hex.EncodeToString(sum[:])[:fingerprintHexDigits]
 }
 

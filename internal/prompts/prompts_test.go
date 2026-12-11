@@ -53,6 +53,20 @@ func TestRenderPre(t *testing.T) {
 	golden(t, "pre_basic", out.System+"\n---USER---\n"+out.User)
 }
 
+func TestRenderPre_DispatchTier(t *testing.T) {
+	for _, tc := range []struct{ tier, golden string }{
+		{"cheap", "pre_tier_cheap"},
+		{"standard", "pre_tier_standard"},
+		{"frontier", "pre_tier_frontier"},
+	} {
+		t.Run(tc.tier, func(t *testing.T) {
+			out, err := RenderPre(PreInput{Spec: sampleSpec(), DispatchTier: tc.tier})
+			require.NoError(t, err)
+			golden(t, tc.golden, out.System+"\n---USER---\n"+out.User)
+		})
+	}
+}
+
 func TestRenderPre_WithProjectKnowledge(t *testing.T) {
 	in := PreInput{
 		Spec:             sampleSpec(),
@@ -193,6 +207,140 @@ func TestRenderPost(t *testing.T) {
 	})
 	require.NoError(t, err)
 	golden(t, "post_basic", out.System+"\n---USER---\n"+out.User)
+}
+
+// TestRenderPost_EvidencePlan covers the evidence renderings, among them a
+// plan mixing a test-evidence and a diff-evidence criterion with no pointers,
+// where only the binding wording decides which one is bound; the last,
+// no plan and no pointers, is post_basic, which predates them.
+func TestRenderPost_EvidencePlan(t *testing.T) {
+	plan := []EvidencePlanRow{
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 1, Criterion: "Returns 200 OK with body \"ok\"", Evidence: "a test asserting status and body, with its run in test_evidence", ProvableByDiff: true}},
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "Responds in under 50ms p95", Evidence: "benchmark output in test_evidence", ProvableByDiff: false}},
+	}
+	withPointer := append([]EvidencePlanRow(nil), plan...)
+	withPointer[0].Pointer = "TestHealthReturns200 in handlers/health_test.go"
+	mixedKinds := []EvidencePlanRow{
+		plan[0],
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "Responds in under 50ms p95", Evidence: "the p95 line from a `go test -bench BenchmarkHealth` run in command output", ProvableByDiff: true}},
+	}
+	pointers := []EvidencePointer{{CriterionIndex: 2, Criterion: "Responds in under 50ms p95", Where: "BenchmarkHealth output in test_evidence"}}
+	cases := []struct {
+		name string
+		in   func(*PostInput)
+	}{
+		{"post_evidence_plan_with_pointers", func(in *PostInput) { in.EvidencePlan = withPointer }},
+		{"post_evidence_plan_no_pointers", func(in *PostInput) { in.EvidencePlan = plan }},
+		{"post_evidence_plan_mixed_kinds_no_pointers", func(in *PostInput) { in.EvidencePlan = mixedKinds }},
+		{"post_evidence_pointers_caller_attested", func(in *PostInput) { in.EvidencePointers = pointers }},
+		{"post_evidence_pointers_unbound", func(in *PostInput) {
+			in.Spec = session.TaskSpec{Title: "(lightweight task)", Goal: in.Summary}
+			in.EvidencePointers = []EvidencePointer{{CriterionIndex: 2, Where: "BenchmarkHealth output in test_evidence"}}
+			in.EvidencePointersUnbound = true
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := PostInput{
+				Spec:    sampleSpec(),
+				Summary: "Added Gin handler at /healthz returning \"ok\".",
+				Files: []File{{
+					Path:    "handlers/health.go",
+					Content: "package handlers\nfunc Health(c *gin.Context) { c.String(200, \"ok\") }\n",
+				}},
+				TestEvidence: "PASS: TestHealthReturns200",
+			}
+			tc.in(&in)
+			out, err := RenderPost(in)
+			require.NoError(t, err)
+			golden(t, tc.name, out.System+"\n---USER---\n"+out.User)
+		})
+	}
+}
+
+// The pointer fence holds only caller-attested text, so a plan row with no
+// pointer is named outside it: a caller sending where "no pointer" must stay
+// distinguishable from a criterion the caller left without one.
+func TestRenderPost_EvidencePlanAbsentPointerOutsideFence(t *testing.T) {
+	plan := []EvidencePlanRow{
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 1, Criterion: "a", Evidence: "e1", ProvableByDiff: true}, Pointer: "TestA in a_test.go"},
+		{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "b", Evidence: "e2", ProvableByDiff: true}},
+	}
+	in := PostInput{Spec: sampleSpec(), Summary: "s", TestEvidence: "ok", EvidencePlan: plan}
+	out, err := RenderPost(in)
+	require.NoError(t, err)
+
+	f := in.EvidencePointerFence()
+	open := strings.Index(out.User, f+"text\n")
+	require.GreaterOrEqual(t, open, 0, out.User)
+	body := out.User[open+len(f)+len("text\n"):]
+	closing := strings.Index(body, f)
+	require.GreaterOrEqual(t, closing, 0, out.User)
+	fenced, after := body[:closing], body[closing:]
+
+	assert.Equal(t, "criterion 1: TestA in a_test.go\n", fenced)
+	assert.True(t, strings.HasPrefix(after, f+"\n\nThe implementer gave no pointer for these criteria: 2.\n"), "absent pointer not named after the fence:\n%.300s", after)
+}
+
+// Plan entries and pointers name criteria by number, so a criterion's own
+// continuation lines must not read as a numbered item of the list; the
+// unnumbered list keeps rendering a criterion as sent.
+func TestRenderPost_NumberedCriteriaIndentContinuationLines(t *testing.T) {
+	spec := session.TaskSpec{Title: "T", Goal: "G", AcceptanceCriteria: []string{"first\n2. embedded\n\nlast line", "next"}}
+	plan := []EvidencePlanRow{{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 2, Criterion: "next", Evidence: "e", ProvableByDiff: true}}}
+
+	numbered, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok", EvidencePlan: plan})
+	require.NoError(t, err)
+	assert.Contains(t, numbered.User, "Acceptance criteria:\n1. first\n   2. embedded\n\n   last line\n2. next\n")
+
+	plain, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok"})
+	require.NoError(t, err)
+	assert.Contains(t, plain.User, "Acceptance criteria:\n- first\n2. embedded\n\nlast line\n- next\n")
+}
+
+// A bare CR or a CRLF breaks a criterion's line as LF does, so a line after
+// either is indented too; the unnumbered list still renders the criterion as sent.
+func TestRenderPost_NumberedCriteriaIndentAfterCarriageReturn(t *testing.T) {
+	for name, criterion := range map[string]string{"CR": "first\r2. embedded", "CRLF": "first\r\n2. embedded"} {
+		t.Run(name, func(t *testing.T) {
+			spec := session.TaskSpec{Title: "T", Goal: "G", AcceptanceCriteria: []string{criterion, "next"}}
+			pointers := []EvidencePointer{{CriterionIndex: 2, Where: "TestNext"}}
+
+			numbered, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok", EvidencePointers: pointers})
+			require.NoError(t, err)
+			assert.Contains(t, numbered.User, "Acceptance criteria:\n1. first\n   2. embedded\n2. next\n")
+
+			plain, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok"})
+			require.NoError(t, err)
+			assert.Contains(t, plain.User, "Acceptance criteria:\n- "+criterion+"\n- next\n")
+		})
+	}
+}
+
+// A continuation line sits under its own criterion's text, so the indent
+// follows the marker's width: `10. ` is four columns, not three.
+func TestRenderPost_ContinuationIndentFollowsMarkerWidth(t *testing.T) {
+	criteria := make([]string, 11)
+	for i := range criteria {
+		criteria[i] = fmt.Sprintf("criterion %d", i+1)
+	}
+	criteria[9] = "tenth\n\n11. embedded"
+	criteria[10] = "real eleventh"
+	spec := session.TaskSpec{Title: "T", Goal: "G", AcceptanceCriteria: criteria}
+	pointers := []EvidencePointer{{CriterionIndex: 11, Where: "TestEleven"}}
+
+	out, err := RenderPost(PostInput{Spec: spec, Summary: "s", TestEvidence: "ok", EvidencePointers: pointers})
+	require.NoError(t, err)
+	assert.Contains(t, out.User, "\n9. criterion 9\n10. tenth\n\n    11. embedded\n11. real eleventh\n")
+}
+
+// The pre-task review asks for evidence_plan entries by criterion number, so
+// its numbered list indents continuations the same way.
+func TestRenderPre_NumberedCriteriaIndentContinuationLines(t *testing.T) {
+	spec := session.TaskSpec{Title: "T", Goal: "G", AcceptanceCriteria: []string{"Check both modes:\n1. cached mode\n2. live mode", "Returns 200"}}
+	out, err := RenderPre(PreInput{Spec: spec})
+	require.NoError(t, err)
+	assert.Contains(t, out.User, "Acceptance criteria:\n1. Check both modes:\n   1. cached mode\n   2. live mode\n2. Returns 200\n")
 }
 
 func TestRenderPost_WithContextFiles_Golden(t *testing.T) {
@@ -1978,6 +2126,10 @@ func TestPostFencesOutrunTheirOwnContent(t *testing.T) {
 		"file path":     {Spec: session.TaskSpec{Title: "t"}, Summary: "s", Files: []File{{Path: "/a" + payload + ".go", Content: "x"}}},
 		"final_diff":    {Spec: session.TaskSpec{Title: "t"}, Summary: "s", FinalDiff: payload},
 		"test_evidence": {Spec: session.TaskSpec{Title: "t"}, Summary: "s", TestEvidence: payload},
+		"planned ac_evidence": {Spec: session.TaskSpec{Title: "t"}, Summary: "s",
+			EvidencePlan: []EvidencePlanRow{{EvidencePlanEntry: verdict.EvidencePlanEntry{CriterionIndex: 1, Evidence: "e"}, Pointer: payload}}},
+		"unplanned ac_evidence": {Spec: session.TaskSpec{Title: "t"}, Summary: "s",
+			EvidencePointers: []EvidencePointer{{CriterionIndex: 1, Where: payload}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, err := RenderPost(in)

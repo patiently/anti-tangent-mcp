@@ -293,3 +293,63 @@ func TestLiteThenSession_RowStartsOpen(t *testing.T) {
 	assert.Empty(t, row.PostVerdict)
 	assert.False(t, row.Lite)
 }
+
+// The row's tier is the tier of the session last attached to it, set when the
+// spec is validated: a task that stops before completion still shows its tier,
+// and a later session without one clears the earlier session's.
+func TestPlanRunRow_DispatchTierFollowsTheLatestSession(t *testing.T) {
+	h, run := alphaBetaRun(t)
+	spec := func(tier string) string {
+		t.Helper()
+		_, env, err := h.ValidateTaskSpec(context.Background(), nil, ValidateTaskSpecArgs{
+			TaskTitle: "Task 1: Alpha", Goal: "G", AcceptanceCriteria: []string{"AC"}, PlanRunID: run.ID, TaskIndex: 1, DispatchTier: tier,
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, env.SessionID)
+		return env.SessionID
+	}
+	rowTier := func() string {
+		t.Helper()
+		snap, ok := h.deps.PlanRuns.Snapshot(run.ID)
+		require.True(t, ok)
+		require.NotEmpty(t, snap.Rows)
+		return snap.Rows[0].DispatchTier
+	}
+
+	spec("cheap")
+	assert.Equal(t, "cheap", rowTier(), "after validate_task_spec, before completion")
+	completeSession(t, h, spec("standard"))
+	assert.Equal(t, "standard", rowTier(), "a re-dispatch replaces the tier")
+	completeSession(t, h, spec(""))
+	assert.Empty(t, rowTier(), "an untiered session clears the earlier tier")
+}
+
+// A redispatch that validates but has not completed leaves the row holding the
+// earlier session's result, so the completion tier stays that session's.
+func TestPlanRunRow_CompletionTierFollowsTheCompletingSession(t *testing.T) {
+	h, run := alphaBetaRun(t)
+	spec := func(tier string) string {
+		t.Helper()
+		_, env, err := h.ValidateTaskSpec(context.Background(), nil, ValidateTaskSpecArgs{
+			TaskTitle: "Task 1: Alpha", Goal: "G", AcceptanceCriteria: []string{"AC"}, PlanRunID: run.ID, TaskIndex: 1, DispatchTier: tier,
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, env.SessionID)
+		return env.SessionID
+	}
+	tiers := func() (string, string) {
+		t.Helper()
+		row := rowsOf(t, h, run.ID)[0]
+		return row.DispatchTier, row.CompletionTier
+	}
+
+	completeSession(t, h, spec("cheap"))
+	frontier := spec("frontier")
+	dispatch, completion := tiers()
+	assert.Equal(t, "frontier", dispatch, "the redispatch's tier")
+	assert.Equal(t, "cheap", completion, "the retained result is the cheap session's")
+
+	completeSession(t, h, frontier)
+	_, completion = tiers()
+	assert.Equal(t, "frontier", completion, "the frontier session's own result")
+}

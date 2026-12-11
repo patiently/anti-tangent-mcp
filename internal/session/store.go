@@ -123,6 +123,20 @@ func (s *Store) SetImplementerModel(id, model string) bool {
 	return true
 }
 
+// SetDispatch stores the session's dispatch tier and evidence plan.
+func (s *Store) SetDispatch(id, tier string, plan []verdict.EvidencePlanEntry) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok {
+		return false
+	}
+	sess.DispatchTier = tier
+	sess.EvidencePlan = append([]verdict.EvidencePlanEntry(nil), plan...)
+	sess.LastAccessed = time.Now()
+	return true
+}
+
 // EvictExpired removes sessions whose LastAccessed is older than now - ttl.
 // Returns the number of sessions evicted. Intended to be called periodically
 // from a background goroutine.

@@ -126,6 +126,12 @@ type Session struct {
 	// ImplementerModel is the implementer's self-reported model ID, stored as
 	// sent; empty when it reported none.
 	ImplementerModel string
+	// DispatchTier is the tier the controller dispatched the implementer on:
+	// cheap, standard or frontier; empty when none was sent.
+	DispatchTier string
+	// EvidencePlan is the evidence the pre-task review said completion will
+	// accept, one entry per criterion it covered, in criterion order.
+	EvidencePlan []verdict.EvidencePlanEntry
 	// IssuedIDs is every finding ID a response on this session carried, from
 	// any of its tools. A controller ruling must name one of them.
 	IssuedIDs map[string]bool

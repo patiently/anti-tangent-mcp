@@ -36,6 +36,7 @@ type reviewerSchema struct {
 func reviewerSchemas() []reviewerSchema {
 	return []reviewerSchema{
 		{"schema.json", Schema()},
+		{"pre_schema.json", PreSchema()},
 		{"plan_schema.json", PlanSchema()},
 		{"tasks_only_schema.json", TasksOnlySchema()},
 		{"plan_findings_only_schema.json", PlanFindingsOnlySchema()},

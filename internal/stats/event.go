@@ -57,6 +57,14 @@ type Event struct {
 	LedgerEntries    int    `json:"ledger_entries,omitempty"`
 	TestsDeclined    int    `json:"tests_declined,omitempty"`
 
+	// DispatchTier is set on validate_task_spec and validate_completion events
+	// whose session carries one. EvidencePlanEntries and NotProvableByDiff
+	// are set only on validate_task_spec events: how many evidence plan
+	// entries the call returned, and how many of them no diff can prove.
+	DispatchTier        string `json:"dispatch_tier,omitempty"`
+	EvidencePlanEntries int    `json:"evidence_plan_entries,omitempty"`
+	NotProvableByDiff   int    `json:"not_provable_by_diff,omitempty"`
+
 	// InputTokens / OutputTokens are set only by the I/O-delegation tools
 	// (bulk_read, code_write). They are what makes "tokens kept out of the
 	// implementer's context" computable. omitempty so no existing event shape

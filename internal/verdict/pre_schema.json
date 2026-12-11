@@ -1,0 +1,119 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PreResult",
+  "type": "object",
+  "required": [
+    "verdict",
+    "findings",
+    "evidence_plan",
+    "next_action"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "warn",
+        "fail"
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "severity",
+          "category",
+          "criterion",
+          "evidence",
+          "suggestion",
+          "same_as"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "major",
+              "minor"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "missing_acceptance_criterion",
+              "scope_drift",
+              "ambiguous_spec",
+              "unaddressed_finding",
+              "quality",
+              "session_not_found",
+              "payload_too_large",
+              "unverifiable_codebase_claim",
+              "convention_deviation",
+              "attestation_contradiction",
+              "correctness",
+              "test_adequacy",
+              "boundary_violation",
+              "kb_gap",
+              "ambiguous_pick",
+              "missing_index_entry",
+              "insufficient_evidence",
+              "redundant_proposal",
+              "contradicts_existing",
+              "other"
+            ]
+          },
+          "criterion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          },
+          "suggestion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "same_as": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "evidence_plan": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "criterion_index",
+          "evidence",
+          "provable_by_diff"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "criterion_index": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          },
+          "provable_by_diff": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "next_action": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

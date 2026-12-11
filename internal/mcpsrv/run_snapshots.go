@@ -162,6 +162,8 @@ func taskSnapshot(row planrun.TaskRow) *scorecard.TaskSnapshot {
 
 		OverBuildingRuled: row.OverBuildingRuled,
 		ImplementerModel:  row.ImplementerModel,
+		DispatchTier:      row.DispatchTier,
+		CompletionTier:    row.CompletionTier,
 		TestsAdded:        row.TestsAdded,
 		ACCount:           row.ACCount,
 		LedgerEntries:     row.LedgerEntries,

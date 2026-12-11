@@ -6,8 +6,8 @@ Title: Add /healthz endpoint
 Goal: Liveness probe for the HTTP server
 
 Acceptance criteria:
-- Returns 200 OK with body "ok"
-- Responds in under 50ms p95
+1. Returns 200 OK with body "ok"
+2. Responds in under 50ms p95
 
 Non-goals:
 - Database health (covered separately)
@@ -90,6 +90,14 @@ Emit at most ONE `over_building` finding per task, in that task's findings (for 
 
 This finding is minor because that is the severity it is worth, not because it is discretionary: an instruction elsewhere in this prompt to surface only the most-severe findings or to omit minor ones does not reach it. Emit it in addition to any such cap.
 
+
+### Evidence plan
+
+Return `evidence_plan` with one entry per acceptance criterion above, in order, and `[]` when there are none. The completion review is held to this plan: when the evidence an entry names is present, it may not ask for more under `insufficient_evidence`. It honours an entry without the implementer's pointer only when all its evidence is test results; any other evidence needs a pointer that resolves to it. So name evidence a reviewer can check, and no more than the criterion needs.
+
+- `criterion_index`: the criterion's number in the list above.
+- `evidence`: what completion will accept for it, concretely — for example "a test that fails when X breaks, with its run output in `test_evidence`", or "the diff to `path/file`". Name the kind of evidence, not the implementation.
+- `provable_by_diff`: `false` when no diff or test output can show the criterion — "committed with a trailer", "force-pushed", "posted the reply". For each such criterion also emit a `severity: minor` `category: ambiguous_spec` finding quoting the criterion, whose suggestion is to move it to Verification or to name the command output that would prove it (for example `git log -1 --format=%B`); put that output in the entry's `evidence`.
 
 Set `same_as` to null on every finding.
 
