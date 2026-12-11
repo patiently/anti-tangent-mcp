@@ -1,6 +1,7 @@
 package mcpsrv
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -248,51 +249,55 @@ func redispatchNextAction(tier string, triggers []string) string {
 }
 
 // keyUnresolvedPointers gives each insufficient_evidence finding whose
-// evidence quotes the where of one of pointers the criterion
-// "ac_evidence <criterion_index>: <where>". Rulings and repeats key a finding
-// on its category and criterion, so without this an unresolved pointer would
-// share its identity with every other insufficient_evidence finding on the
-// criterion. A same_as naming a shown finding with a different criterion is
-// cleared, so it cannot carry a ruling or repeat across that identity.
-func keyUnresolvedPointers(fs []verdict.Finding, pointers []ACEvidenceArg, cr completionReview) {
+// evidence quotes the where of its own criterion's pointer the criterion
+// "ac_evidence <criterion_index>: <where> [<digest>]", the digest being the
+// first eight bytes of the SHA-256 of where, in hex. Rulings and repeats key a
+// finding on its category and criterion, so without this an unresolved pointer
+// would share its identity with every other insufficient_evidence finding on
+// the criterion. The finding's own criterion text picks the pointer: a finding
+// that names no acceptance criterion, or names more than one once normalized,
+// is left alone, so a pointer past the last criterion never keys anything.
+// The digest keeps pointers apart that the fingerprint's normalization would
+// merge, such as two differing only in case. A same_as naming a shown finding
+// with a different criterion is cleared, so it cannot carry a ruling or repeat
+// across that identity.
+func keyUnresolvedPointers(fs []verdict.Finding, criteria []string, pointers []ACEvidenceArg, cr completionReview) {
+	where := make(map[int]string, len(pointers))
+	for _, p := range pointers {
+		where[p.CriterionIndex] = p.Where
+	}
 	for i := range fs {
 		f := &fs[i]
 		if f.Category != verdict.CategoryInsufficientEvidence {
 			continue
 		}
-		p, ok := quotedPointer(f.Evidence, pointers)
-		if !ok {
+		n := criterionIndex(f.Criterion, criteria)
+		w, ok := where[n]
+		if !ok || !strings.Contains(f.Evidence, w) {
 			continue
 		}
-		f.Criterion = fmt.Sprintf("ac_evidence %d: %s", p.CriterionIndex, p.Where)
+		sum := sha256.Sum256([]byte(w))
+		f.Criterion = fmt.Sprintf("ac_evidence %d: %s [%x]", n, w, sum[:8])
 		if id := sameAsID(*f, cr.shown); id != "" && cr.criterionOf(id) != f.Criterion {
 			f.SameAs = nil
 		}
 	}
 }
 
-// quotedPointer returns the pointer whose where evidence quotes. When several
-// are quoted the longest where wins, then the lowest criterion_index, since a
-// short where is often a substring of a longer one.
-func quotedPointer(evidence string, pointers []ACEvidenceArg) (ACEvidenceArg, bool) {
-	var best ACEvidenceArg
-	found := false
-	for _, p := range pointers {
-		if !strings.Contains(evidence, p.Where) {
+// criterionIndex is the 1-based position of the one acceptance criterion text
+// names once both are normalized as fingerprints normalize them, or 0 when it
+// names none or several.
+func criterionIndex(text string, criteria []string) int {
+	key := verdict.NormalizeKey(text)
+	n := 0
+	for i, c := range criteria {
+		if verdict.NormalizeKey(c) != key {
 			continue
 		}
-		if !found || longerOrLower(p, best) {
-			best, found = p, true
+		if n != 0 {
+			return 0
 		}
+		n = i + 1
 	}
-	return best, found
-}
-
-// longerOrLower reports whether p outranks q: a longer where, or an equal one
-// with a lower criterion_index.
-func longerOrLower(p, q ACEvidenceArg) bool {
-	if len(p.Where) != len(q.Where) {
-		return len(p.Where) > len(q.Where)
-	}
-	return p.CriterionIndex < q.CriterionIndex
+	return n
 }

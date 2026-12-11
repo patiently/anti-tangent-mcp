@@ -2,7 +2,9 @@ package mcpsrv
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -395,7 +397,7 @@ func TestValidateCompletion_ARulingOnOtherEvidenceDoesNotWaiveAnUnresolvedPointe
 
 	assert.Empty(t, env.WaivedFindings)
 	require.Len(t, env.Findings, 1)
-	assert.Equal(t, "ac_evidence 1: missing-a.txt", env.Findings[0].Criterion)
+	assert.Equal(t, pointerKey(1, "missing-a.txt"), env.Findings[0].Criterion)
 	assert.Equal(t, "warn", env.Verdict)
 }
 
@@ -414,7 +416,7 @@ func TestValidateCompletion_UnresolvedPointerRepeatsOnlyForTheSamePointer(t *tes
 				reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "pointer missing-a.txt resolves to nothing", "")))
 			require.Len(t, first.Findings, 1)
 			id := first.Findings[0].ID
-			assert.Equal(t, "ac_evidence 1: missing-a.txt", first.Findings[0].Criterion)
+			assert.Equal(t, pointerKey(1, "missing-a.txt"), first.Findings[0].Criterion)
 
 			args := pointerArgs(sid, tc.where)
 			args.FindingResponses = []FindingResponseArg{{FindingID: id, Response: "the file is attached"}}
@@ -422,7 +424,7 @@ func TestValidateCompletion_UnresolvedPointerRepeatsOnlyForTheSamePointer(t *tes
 				reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "pointer "+tc.where+" is not in the evidence", id)))
 
 			require.Len(t, env.Findings, 1)
-			assert.Equal(t, "ac_evidence 1: "+tc.where, env.Findings[0].Criterion)
+			assert.Equal(t, pointerKey(1, tc.where), env.Findings[0].Criterion)
 			if tc.repeat {
 				assert.Equal(t, id, env.Findings[0].RepeatOf)
 			} else {
@@ -433,19 +435,101 @@ func TestValidateCompletion_UnresolvedPointerRepeatsOnlyForTheSamePointer(t *tes
 	}
 }
 
+// pointerKey is the criterion an unresolved-pointer finding is keyed on.
+func pointerKey(index int, where string) string {
+	sum := sha256.Sum256([]byte(where))
+	return fmt.Sprintf("ac_evidence %d: %s [%x]", index, where, sum[:8])
+}
+
 func TestKeyUnresolvedPointers(t *testing.T) {
 	pointers := []ACEvidenceArg{{CriterionIndex: 2, Where: "a.txt"}, {CriterionIndex: 1, Where: "missing-a.txt"}}
 	for _, tc := range []struct {
-		name, category, evidence, want string
+		name, category, criterion, evidence, want string
+		criteria                                  []string
 	}{
-		{"quotes no pointer", "insufficient_evidence", "benchmark output missing", "AC one"},
-		{"longest matching where wins", "insufficient_evidence", "missing-a.txt resolves to nothing", "ac_evidence 1: missing-a.txt"},
-		{"other category", "correctness", "missing-a.txt resolves to nothing", "AC one"},
+		{"quotes no pointer", "insufficient_evidence", "AC one", "benchmark output missing", "AC one", twoACs},
+		{"quotes its criterion's pointer", "insufficient_evidence", "AC one", "missing-a.txt resolves to nothing", pointerKey(1, "missing-a.txt"), twoACs},
+		{"criterion matched after normalization", "insufficient_evidence", " ac  ONE. ", "missing-a.txt resolves to nothing", pointerKey(1, "missing-a.txt"), twoACs},
+		{"another criterion's longer pointer is ignored", "insufficient_evidence", "AC two", "missing-a.txt resolves to nothing", pointerKey(2, "a.txt"), twoACs},
+		{"quotes only another criterion's pointer", "insufficient_evidence", "AC one", "a.txt resolves to nothing", "AC one", twoACs},
+		{"names no criterion", "insufficient_evidence", "benchmark", "missing-a.txt resolves to nothing", "benchmark", twoACs},
+		{"names two identical criteria", "insufficient_evidence", "AC one", "missing-a.txt resolves to nothing", "AC one", []string{"AC one", "ac one."}},
+		{"no session criteria", "insufficient_evidence", "AC one", "missing-a.txt resolves to nothing", "AC one", nil},
+		{"other category", "correctness", "AC one", "missing-a.txt resolves to nothing", "AC one", twoACs},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fs := []verdict.Finding{{Severity: verdict.SeverityMajor, Category: verdict.Category(tc.category), Criterion: "AC one", Evidence: tc.evidence}}
-			keyUnresolvedPointers(fs, pointers, completionReview{})
+			fs := []verdict.Finding{{Severity: verdict.SeverityMajor, Category: verdict.Category(tc.category), Criterion: tc.criterion, Evidence: tc.evidence}}
+			keyUnresolvedPointers(fs, tc.criteria, pointers, completionReview{})
 			assert.Equal(t, tc.want, fs[0].Criterion)
 		})
 	}
+}
+
+// Two criteria whose pointers share a where each keep their own finding, so a
+// ruling on one does not waive the other.
+func TestValidateCompletion_ASharedWhereKeepsEachCriterionsFinding(t *testing.T) {
+	h, rv := newRulingsHandlers(t)
+	sid := startPlannedTask(t, h, rv, "")
+	args := completionCallArgs(sid)
+	args.ACEvidence = []ACEvidenceArg{{CriterionIndex: 1, Where: "missing.txt"}, {CriterionIndex: 2, Where: "missing.txt"}}
+	findings := reviewerFindingsResp(
+		findingObj("major", "insufficient_evidence", "AC one", "pointer missing.txt resolves to nothing", ""),
+		findingObj("major", "insufficient_evidence", "AC two", "pointer missing.txt resolves to nothing", ""))
+	first := completeWith(t, h, rv, args, findings)
+	require.Len(t, first.Findings, 2)
+	assert.Equal(t, pointerKey(1, "missing.txt"), first.Findings[0].Criterion)
+	assert.Equal(t, pointerKey(2, "missing.txt"), first.Findings[1].Criterion)
+
+	args.ControllerRulings = []ControllerRulingArg{{FindingID: first.Findings[0].ID, Ruling: "criterion 1 is covered elsewhere"}}
+	env := completeWith(t, h, rv, args, findings)
+
+	require.Len(t, env.WaivedFindings, 1)
+	assert.Equal(t, pointerKey(1, "missing.txt"), env.WaivedFindings[0].Criterion)
+	require.Len(t, env.Findings, 1)
+	assert.Equal(t, pointerKey(2, "missing.txt"), env.Findings[0].Criterion)
+}
+
+// A ruling on one pointer does not reach a pointer that differs from it only
+// in case.
+func TestValidateCompletion_ACaseOnlyPointerChangeIsANewFinding(t *testing.T) {
+	h, rv := newRulingsHandlers(t)
+	sid := startPlannedTask(t, h, rv, "")
+	first := completeWith(t, h, rv, pointerArgs(sid, "missing-A.txt"),
+		reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "pointer missing-A.txt resolves to nothing", "")))
+	require.Len(t, first.Findings, 1)
+
+	args := pointerArgs(sid, "missing-a.txt")
+	args.ControllerRulings = []ControllerRulingArg{{FindingID: first.Findings[0].ID, Ruling: "the file is not needed"}}
+	env := completeWith(t, h, rv, args,
+		reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "pointer missing-a.txt resolves to nothing", "")))
+
+	assert.Empty(t, env.WaivedFindings)
+	require.Len(t, env.Findings, 1)
+	assert.NotEqual(t, first.Findings[0].ID, env.Findings[0].ID)
+	assert.Equal(t, pointerKey(1, "missing-a.txt"), env.Findings[0].Criterion)
+}
+
+// A pointer past the last criterion is never shown to the reviewer, so it does
+// not change the key of a finding that happens to quote its where.
+func TestValidateCompletion_AnOutOfRangePointerDoesNotKeyAFinding(t *testing.T) {
+	h, rv := newRulingsHandlers(t)
+	rv.resp = preResp("", `[{"criterion_index":1,"evidence":"a test for one","provable_by_diff":true}]`)
+	_, pre, err := h.ValidateTaskSpec(context.Background(), nil, ValidateTaskSpecArgs{TaskTitle: "T", Goal: "G", AcceptanceCriteria: []string{"AC one"}})
+	require.NoError(t, err)
+	missing := reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "benchmark.txt is not in the evidence", ""))
+	first := completeWith(t, h, rv, completionCallArgs(pre.SessionID), missing)
+	require.Len(t, first.Findings, 1)
+
+	args := completionCallArgs(pre.SessionID)
+	args.ACEvidence = []ACEvidenceArg{{CriterionIndex: 2, Where: "benchmark.txt"}}
+	args.ControllerRulings = []ControllerRulingArg{{FindingID: first.Findings[0].ID, Ruling: "the benchmark is not needed"}}
+	env := completeWith(t, h, rv, args, missing)
+
+	require.Len(t, env.WaivedFindings, 1)
+	assert.Equal(t, "AC one", env.WaivedFindings[0].Criterion)
+	var criteria []string
+	for _, f := range env.Findings {
+		criteria = append(criteria, f.Criterion)
+	}
+	assert.Equal(t, []string{acEvidenceUnmatched}, criteria)
 }
