@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/patiently/anti-tangent-mcp/internal/prompts"
@@ -254,17 +255,21 @@ func redispatchNextAction(tier string, triggers []string) string {
 
 // keyUnresolvedPointers gives each insufficient_evidence finding whose
 // evidence quotes the where of its own criterion's pointer the criterion
-// "ac_evidence <criterion_index>: <where> [<digest>]", the digest being the
-// first eight bytes of the SHA-256 of where, in hex. Rulings and repeats key a
-// finding on its category and criterion, so without this an unresolved pointer
-// would share its identity with every other insufficient_evidence finding on
-// the criterion. The finding's own criterion text picks the pointer: a finding
-// that names no acceptance criterion, or names more than one once normalized,
-// is left alone, so a pointer past the last criterion never keys anything.
-// The digest keeps pointers apart that the fingerprint's normalization would
-// merge, such as two differing only in case. A same_as naming a shown finding
-// with a different criterion is cleared, so it cannot carry a ruling or repeat
-// across that identity.
+// pointerKey builds. Rulings and repeats key a finding on its category and
+// criterion, so without this an unresolved pointer would share its identity
+// with every other insufficient_evidence finding on the criterion. The
+// finding's own criterion text picks the pointer: a finding that names no
+// acceptance criterion, or names more than one once normalized, is left alone,
+// so a pointer past the last criterion never keys anything. A where counts as
+// quoted only as a whole value (see quotesWhole). A same_as naming a shown
+// finding with a different criterion is cleared, so it cannot carry a ruling or
+// repeat across that identity.
+//
+// A finding that quotes no pointer keeps its criterion, but a same_as of its
+// naming a shown finding keyed on a pointer survives only when that key is the
+// one its own criterion's current pointer would get. Otherwise a ruling on a
+// pointer since replaced or withdrawn would waive the new gap. A same_as naming
+// a finding with an ordinary criterion is left alone.
 func keyUnresolvedPointers(fs []verdict.Finding, criteria []string, pointers []ACEvidenceArg, cr completionReview) {
 	where := make(map[int]string, len(pointers))
 	for _, p := range pointers {
@@ -277,15 +282,74 @@ func keyUnresolvedPointers(fs []verdict.Finding, criteria []string, pointers []A
 		}
 		n := criterionIndex(f.Criterion, criteria)
 		w, ok := where[n]
-		if !ok || !strings.Contains(f.Evidence, w) {
+		if ok && quotesWhole(f.Evidence, w) {
+			f.Criterion = pointerKey(n, w)
+			if id := sameAsID(*f, cr.shown); id != "" && cr.criterionOf(id) != f.Criterion {
+				f.SameAs = nil
+			}
 			continue
 		}
-		sum := sha256.Sum256([]byte(w))
-		f.Criterion = fmt.Sprintf("ac_evidence %d: %s [%x]", n, w, sum[:8])
-		if id := sameAsID(*f, cr.shown); id != "" && cr.criterionOf(id) != f.Criterion {
+		if quotesAnyPointer(f.Evidence, pointers) {
+			continue
+		}
+		id := sameAsID(*f, cr.shown)
+		if id == "" || !strings.HasPrefix(cr.criterionOf(id), "ac_evidence ") {
+			continue
+		}
+		if !ok || cr.criterionOf(id) != pointerKey(n, w) {
 			f.SameAs = nil
 		}
 	}
+}
+
+// pointerKey is the criterion an unresolved-pointer finding is keyed on:
+// "ac_evidence <criterion_index>: <where> [<digest>]", the digest being the
+// first eight bytes of the SHA-256 of the exact where, in lower-case hex. The
+// digest keeps pointers apart that the fingerprint's normalization would
+// merge, such as two differing only in case.
+func pointerKey(n int, where string) string {
+	sum := sha256.Sum256([]byte(where))
+	return fmt.Sprintf("ac_evidence %d: %s [%x]", n, where, sum[:8])
+}
+
+// quotesAnyPointer reports whether evidence quotes the where of any pointer.
+func quotesAnyPointer(evidence string, pointers []ACEvidenceArg) bool {
+	for _, p := range pointers {
+		if quotesWhole(evidence, p.Where) {
+			return true
+		}
+	}
+	return false
+}
+
+// quotesWhole reports whether where occurs in evidence with no path character
+// (letter, digit, '.', '/', '\', '-', '_') directly before or after it, so
+// "missing-a.txt" does not quote "a.txt". Any one such occurrence counts.
+func quotesWhole(evidence, where string) bool {
+	if where == "" {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(evidence[from:], where)
+		if i < 0 {
+			return false
+		}
+		start := from + i
+		end := start + len(where)
+		before, _ := utf8.DecodeLastRuneInString(evidence[:start])
+		after, _ := utf8.DecodeRuneInString(evidence[end:])
+		if !isPointerPathRune(before) && !isPointerPathRune(after) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(evidence[start:])
+		from = start + size
+	}
+}
+
+// isPointerPathRune is a path character for quotesWhole. Unlike isPathRune it
+// takes any Unicode letter or digit and the backslash of a Windows path.
+func isPointerPathRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(`./\-_`, r)
 }
 
 // criterionIndex is the 1-based position of the one acceptance criterion text

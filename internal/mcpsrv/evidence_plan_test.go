@@ -2,9 +2,7 @@ package mcpsrv
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -16,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/patiently/anti-tangent-mcp/internal/providers"
+	"github.com/patiently/anti-tangent-mcp/internal/session"
 	"github.com/patiently/anti-tangent-mcp/internal/stats"
 	"github.com/patiently/anti-tangent-mcp/internal/verdict"
 	"github.com/patiently/anti-tangent-mcp/scorecard"
@@ -483,12 +482,6 @@ func TestValidateCompletion_UnresolvedPointerRepeatsOnlyForTheSamePointer(t *tes
 	}
 }
 
-// pointerKey is the criterion an unresolved-pointer finding is keyed on.
-func pointerKey(index int, where string) string {
-	sum := sha256.Sum256([]byte(where))
-	return fmt.Sprintf("ac_evidence %d: %s [%x]", index, where, sum[:8])
-}
-
 func TestKeyUnresolvedPointers(t *testing.T) {
 	pointers := []ACEvidenceArg{{CriterionIndex: 2, Where: "a.txt"}, {CriterionIndex: 1, Where: "missing-a.txt"}}
 	for _, tc := range []struct {
@@ -498,7 +491,9 @@ func TestKeyUnresolvedPointers(t *testing.T) {
 		{"quotes no pointer", "insufficient_evidence", "AC one", "benchmark output missing", "AC one", twoACs},
 		{"quotes its criterion's pointer", "insufficient_evidence", "AC one", "missing-a.txt resolves to nothing", pointerKey(1, "missing-a.txt"), twoACs},
 		{"criterion matched after normalization", "insufficient_evidence", " ac  ONE. ", "missing-a.txt resolves to nothing", pointerKey(1, "missing-a.txt"), twoACs},
-		{"another criterion's longer pointer is ignored", "insufficient_evidence", "AC two", "missing-a.txt resolves to nothing", pointerKey(2, "a.txt"), twoACs},
+		{"a longer path containing the pointer is not a quote", "insufficient_evidence", "AC two", "missing-a.txt resolves to nothing", "AC two", twoACs},
+		{"quotes the pointer as a whole value", "insufficient_evidence", "AC two", "pointer `a.txt` resolves to nothing", pointerKey(2, "a.txt"), twoACs},
+		{"a whole-value quote after a partial one counts", "insufficient_evidence", "AC two", "missing-a.txt and a.txt resolve to nothing", pointerKey(2, "a.txt"), twoACs},
 		{"quotes only another criterion's pointer", "insufficient_evidence", "AC one", "a.txt resolves to nothing", "AC one", twoACs},
 		{"names no criterion", "insufficient_evidence", "benchmark", "missing-a.txt resolves to nothing", "benchmark", twoACs},
 		{"names two identical criteria", "insufficient_evidence", "AC one", "missing-a.txt resolves to nothing", "AC one", []string{"AC one", "ac one."}},
@@ -586,4 +581,62 @@ func TestValidateCompletion_AnOutOfRangePointerDoesNotKeyAFinding(t *testing.T) 
 	ce := buildCompletionEvidence(sess, []string{"AC one"}, []ACEvidenceArg{{CriterionIndex: 1, Where: "one.txt"}, {CriterionIndex: 2, Where: "benchmark.txt"}})
 	assert.Equal(t, []ACEvidenceArg{{CriterionIndex: 1, Where: "one.txt"}}, ce.inRange, "only in-range pointers reach the rekeyer")
 	assert.Equal(t, []int{2}, ce.unmatched)
+}
+
+// A same_as on a finding that quotes no pointer carries a ruling on a pointer
+// key only while the criterion still points at that same pointer; a link to a
+// finding about the criterion's other evidence is untouched.
+func TestValidateCompletion_APointerRulingReachesOnlyItsOwnPointer(t *testing.T) {
+	for _, tc := range []struct {
+		name, ruledWhere, nowWhere string
+		ordinary, waived           bool
+	}{
+		{"pointer changed", "missing-a.txt", "missing-b.txt", false, false},
+		{"same pointer", "missing-a.txt", "missing-a.txt", false, true},
+		{"criterion no longer has a pointer", "missing-a.txt", "", false, false},
+		{"link to an ordinary-criterion ruling", "", "missing-b.txt", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, rv := newRulingsHandlers(t)
+			sid := startPlannedTask(t, h, rv, "")
+			firstArgs, firstEvidence := completionCallArgs(sid), "benchmark output missing"
+			if !tc.ordinary {
+				firstArgs, firstEvidence = pointerArgs(sid, tc.ruledWhere), "pointer "+tc.ruledWhere+" resolves to nothing"
+			}
+			first := completeWith(t, h, rv, firstArgs,
+				reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", firstEvidence, "")))
+			require.Len(t, first.Findings, 1)
+			ruled := first.Findings[0].ID
+
+			args := completionCallArgs(sid)
+			if tc.nowWhere != "" {
+				args = pointerArgs(sid, tc.nowWhere)
+			}
+			args.ControllerRulings = []ControllerRulingArg{{FindingID: ruled, Ruling: "not needed"}}
+			env := completeWith(t, h, rv, args,
+				reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "the criterion's evidence is incomplete", ruled)))
+
+			if tc.waived {
+				require.Len(t, env.WaivedFindings, 1)
+				assert.Empty(t, env.Findings)
+				return
+			}
+			assert.Empty(t, env.WaivedFindings)
+			require.Len(t, env.Findings, 1)
+			assert.Equal(t, "AC one", env.Findings[0].Criterion)
+		})
+	}
+}
+
+// A finding whose criterion matches no single acceptance criterion has no
+// current pointer, so a same_as naming a pointer-keyed finding is cleared.
+func TestKeyUnresolvedPointers_ASameAsToAPointerKeyNeedsOneMatchingCriterion(t *testing.T) {
+	ruled := "f_ruled"
+	cr := completionReview{
+		shown:   map[string]bool{ruled: true},
+		rulings: map[string]session.Ruling{"fp": {ID: ruled, Criterion: pointerKey(1, "missing-a.txt")}},
+	}
+	fs := []verdict.Finding{{Category: verdict.CategoryInsufficientEvidence, Criterion: "AC one", Evidence: "evidence is incomplete", SameAs: &ruled}}
+	keyUnresolvedPointers(fs, []string{"AC one", "ac one."}, []ACEvidenceArg{{CriterionIndex: 1, Where: "missing-a.txt"}}, cr)
+	assert.Nil(t, fs[0].SameAs)
 }
