@@ -281,17 +281,20 @@ func keyUnresolvedPointers(fs []verdict.Finding, criteria []string, pointers []A
 			continue
 		}
 		n := criterionIndex(f.Criterion, criteria)
-		w, ok := where[n]
-		if ok && quotesWhole(f.Evidence, w) {
-			f.Criterion = pointerKey(n, w)
-			if id := sameAsID(*f, cr.shown); id != "" && cr.criterionOf(id) != f.Criterion {
-				f.SameAs = nil
-			}
-			continue
-		}
-		if !quotesAnyPointer(f.Evidence, pointers) {
+		if w, ok := where[n]; ok && quotesWhole(f.Evidence, w) {
+			keyOnPointer(f, n, w, cr)
+		} else if !quotesAnyPointer(f.Evidence, pointers) {
 			dropStalePointerSameAs(f, n, where, cr)
 		}
+	}
+}
+
+// keyOnPointer gives f the key of criterion n's pointer to where and clears a
+// same_as naming a shown finding with any other criterion.
+func keyOnPointer(f *verdict.Finding, n int, where string, cr completionReview) {
+	f.Criterion = pointerKey(n, where)
+	if id := sameAsID(*f, cr.shown); id != "" && cr.criterionOf(id) != f.Criterion {
+		f.SameAs = nil
 	}
 }
 
