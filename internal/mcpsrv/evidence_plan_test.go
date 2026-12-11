@@ -372,3 +372,80 @@ func TestStats_DispatchTierAndEvidencePlanCounts(t *testing.T) {
 		}
 	}
 }
+
+// pointerArgs is a completion call on sid that points criterion 1 at where.
+func pointerArgs(sid, where string) ValidateCompletionArgs {
+	args := completionCallArgs(sid)
+	args.ACEvidence = []ACEvidenceArg{{CriterionIndex: 1, Where: where}}
+	return args
+}
+
+func TestValidateCompletion_ARulingOnOtherEvidenceDoesNotWaiveAnUnresolvedPointer(t *testing.T) {
+	h, rv := newRulingsHandlers(t)
+	sid := startPlannedTask(t, h, rv, "")
+	first := completeWith(t, h, rv, completionCallArgs(sid),
+		reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "benchmark output missing", "")))
+	require.Len(t, first.Findings, 1)
+	ruled := first.Findings[0].ID
+
+	args := pointerArgs(sid, "missing-a.txt")
+	args.ControllerRulings = []ControllerRulingArg{{FindingID: ruled, Ruling: "the benchmark is not needed"}}
+	env := completeWith(t, h, rv, args,
+		reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "pointer missing-a.txt resolves to nothing", ruled)))
+
+	assert.Empty(t, env.WaivedFindings)
+	require.Len(t, env.Findings, 1)
+	assert.Equal(t, "ac_evidence 1: missing-a.txt", env.Findings[0].Criterion)
+	assert.Equal(t, "warn", env.Verdict)
+}
+
+func TestValidateCompletion_UnresolvedPointerRepeatsOnlyForTheSamePointer(t *testing.T) {
+	for _, tc := range []struct {
+		name, where string
+		repeat      bool
+	}{
+		{"same pointer", "missing-a.txt", true},
+		{"different pointer", "missing-b.txt", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, rv := newRulingsHandlers(t)
+			sid := startPlannedTask(t, h, rv, "")
+			first := completeWith(t, h, rv, pointerArgs(sid, "missing-a.txt"),
+				reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "pointer missing-a.txt resolves to nothing", "")))
+			require.Len(t, first.Findings, 1)
+			id := first.Findings[0].ID
+			assert.Equal(t, "ac_evidence 1: missing-a.txt", first.Findings[0].Criterion)
+
+			args := pointerArgs(sid, tc.where)
+			args.FindingResponses = []FindingResponseArg{{FindingID: id, Response: "the file is attached"}}
+			env := completeWith(t, h, rv, args,
+				reviewerFindingsResp(findingObj("major", "insufficient_evidence", "AC one", "pointer "+tc.where+" is not in the evidence", id)))
+
+			require.Len(t, env.Findings, 1)
+			assert.Equal(t, "ac_evidence 1: "+tc.where, env.Findings[0].Criterion)
+			if tc.repeat {
+				assert.Equal(t, id, env.Findings[0].RepeatOf)
+			} else {
+				assert.Empty(t, env.Findings[0].RepeatOf)
+			}
+			assert.Equal(t, tc.repeat, env.Escalate)
+		})
+	}
+}
+
+func TestKeyUnresolvedPointers(t *testing.T) {
+	pointers := []ACEvidenceArg{{CriterionIndex: 2, Where: "a.txt"}, {CriterionIndex: 1, Where: "missing-a.txt"}}
+	for _, tc := range []struct {
+		name, category, evidence, want string
+	}{
+		{"quotes no pointer", "insufficient_evidence", "benchmark output missing", "AC one"},
+		{"longest matching where wins", "insufficient_evidence", "missing-a.txt resolves to nothing", "ac_evidence 1: missing-a.txt"},
+		{"other category", "correctness", "missing-a.txt resolves to nothing", "AC one"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := []verdict.Finding{{Severity: verdict.SeverityMajor, Category: verdict.Category(tc.category), Criterion: "AC one", Evidence: tc.evidence}}
+			keyUnresolvedPointers(fs, pointers, completionReview{})
+			assert.Equal(t, tc.want, fs[0].Criterion)
+		})
+	}
+}

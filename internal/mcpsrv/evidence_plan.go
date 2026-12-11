@@ -246,3 +246,39 @@ func redispatchNextAction(tier string, triggers []string) string {
 	return "Stop: this task needs a higher tier. Report back and ask to be redispatched on `" + tier + "`. " +
 		"Name the " + noun + " that triggered it in your report: " + strings.Join(triggers, ", ") + ". Then: "
 }
+
+// keyUnresolvedPointers gives each insufficient_evidence finding whose
+// evidence quotes the where of one of pointers the criterion
+// "ac_evidence <criterion_index>: <where>". Rulings and repeats key a finding
+// on its category and criterion, so without this an unresolved pointer would
+// share its identity with every other insufficient_evidence finding on the
+// criterion. When several pointers are quoted the longest where wins, then the
+// lowest criterion_index, since a short where is often a substring of a longer
+// one. A same_as naming a shown finding with a different criterion is
+// cleared, so it cannot carry a ruling or repeat across that identity.
+func keyUnresolvedPointers(fs []verdict.Finding, pointers []ACEvidenceArg, cr completionReview) {
+	for i := range fs {
+		f := &fs[i]
+		if f.Category != verdict.CategoryInsufficientEvidence {
+			continue
+		}
+		var best *ACEvidenceArg
+		for j := range pointers {
+			p := &pointers[j]
+			if !strings.Contains(f.Evidence, p.Where) {
+				continue
+			}
+			if best == nil || len(p.Where) > len(best.Where) ||
+				(len(p.Where) == len(best.Where) && p.CriterionIndex < best.CriterionIndex) {
+				best = p
+			}
+		}
+		if best == nil {
+			continue
+		}
+		f.Criterion = fmt.Sprintf("ac_evidence %d: %s", best.CriterionIndex, best.Where)
+		if id := sameAsID(*f, cr.shown); id != "" && cr.criterionOf(id) != f.Criterion {
+			f.SameAs = nil
+		}
+	}
+}
