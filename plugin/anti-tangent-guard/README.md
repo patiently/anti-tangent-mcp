@@ -96,7 +96,10 @@ gate becomes visible from the controller's own transcript). It blocks
    expired), the `fail` stands. A task that was reopened needs a new
    `validate_completion` call before the re-close, as any reopened task does;
    its `fail` is then let through. The call may be a subagent's whose block was
-   pasted, but a pasted copy of a review from before the reopen does not count.
+   pasted, but it has to be made after the reopen: one made earlier, or at a
+   time the transcript does not give, does not count, even when its result came
+   back later. When the session's last `validate_completion` calls overlapped,
+   each one has to meet these conditions.
 3. **The evidence that call submitted adds comment lines carrying change
    history.** A scan of added lines — from the submitted diff, or from git
    for a completion that submits `final_files` — detects comments matching a
@@ -507,9 +510,10 @@ it under `human_override_required`. It closes when a review on the same `session
 after that result returned no longer lists it. Both times come from the transcript. A review called
 earlier, or whose call or result has no usable time, closes nothing: it may have run before the id
 was raised, even when its own result came back last. So when reviews on one session overlap, a fixed
-finding can stay open until one more review is run. A result without the list changes nothing. A session is
-ignored once a later `validate_task_spec` with the same `task_title` and `agent_code: true` opened
-a different session.
+finding can stay open until one more review is run. An id listed by a result that has no usable time
+is not closed by any review. A result without the list changes nothing. A session is ignored once a
+`validate_task_spec` with the same `task_title` and `agent_code: true`, called after the session's
+own `validate_task_spec` returned, opened a different session.
 
 **How a human overrides one.** Submit this on a line of its own, in the main session:
 
@@ -519,7 +523,8 @@ allow text-matching f_ab12cd34: SMS opt-out is a carrier rule
 
 It may be part of a longer message. The reason is required, and the id's `-2` style suffix does
 not matter. It counts when you typed it, queued it while Claude was working, or accepted a
-suggested prompt holding it, and only after the finding was first listed. It does not count in
+suggested prompt holding it, and only after the finding was first listed by a result whose time the
+transcript gives. It does not count in
 model text, tool output, a message from another session or agent, a prompt that launched the
 session from the SDK or a handover, a compaction summary, or a subagent's transcript. Neither
 does a controller ruling. The override lives in the transcript and as one trace line; the server

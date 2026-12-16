@@ -27,8 +27,8 @@ findings — or remove/rewrite the flagged comment — re-run
 `validate_completion`, then re-close. A `verdict: fail` whose only critical or
 major findings are `text_matching` ones the human overrode is let through; if
 the task was reopened, `validate_completion` has to run again before the
-re-close, and its `fail` is then accepted; a pasted copy of a review from
-before the reopen is not.
+re-close, and its `fail` is then accepted; a review called
+before the reopen is not, even when its result came back later.
 
 That scan is narrower than the comment policy it enforces (§4.4 of
 [`implementer.md`](../protocol/implementer.md)): a small fixed pattern set covering full-line, trailing,

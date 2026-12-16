@@ -19,10 +19,13 @@ check-task-complete asks the same question about one session with
 `check_ship.py <main transcript> <session_id> [<reopened at>]`: exit 0 when
 human overrides cover everything that session's last validate_completion blocks
 on, with one "override" line each, and 1 when they do not. With a third
-argument, the time the task was reopened, a review from before it does not count.
+argument, the time the task was reopened, only a review called after it counts.
 
 Records are ordered by their timestamp and never by line: a subagent's file and
-the main one grow at the same time.
+the main one grow at the same time. One call is later than another only when it
+was made after the other's result came back. An unknown time never makes
+something later: a call without one counts as made at EARLIEST, a result
+without one as back at LATEST.
 """
 import collections
 import datetime
@@ -80,6 +83,7 @@ HUMAN_PROMPT_SOURCES = ("typed", "queued", "suggestion_accepted")
 MAX_REASON = 200
 MAX_EVIDENCE = 600
 EARLIEST = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+LATEST = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
 
 BLOCK_MESSAGE = """SHIP REFUSED: open text_matching finding(s) without a human override
 
@@ -101,9 +105,9 @@ controller ruling.
 Whether this gate is on is the user's setting. Do not change it. (Trace: {trace})
 """
 
-# called is when the review's tool call was made, at when its result came back.
+# called is when the tool call was made, at when its result came back.
 Review = collections.namedtuple("Review", "called at tool session ids findings")
-Spec = collections.namedtuple("Spec", "at session title agent_code")
+Spec = collections.namedtuple("Spec", "called at session title agent_code")
 Override = collections.namedtuple("Override", "at id reason")
 
 
@@ -303,23 +307,21 @@ class Transcripts:
             given = call.get("input")
             title = given.get("task_title") if isinstance(given, dict) else None
             if at is not None and isinstance(title, str):
-                self.specs.append(Spec(at, session, title.strip(), given.get("agent_code") is True))
+                self.specs.append(Spec(called or EARLIEST, at, session, title.strip(), given.get("agent_code") is True))
         elif call["name"] in REVIEW_TOOLS and isinstance(envelope.get(OPEN_KEY), list):
             ids = {base_id(value) for value in envelope[OPEN_KEY]} - {""}
-            at = at or EARLIEST
             # Without a usable time for both ends, the review counts as called
             # before every other one, so it closes no id.
-            called = min(called or EARLIEST, at)
-            self.reviews.append(Review(called, at, call["name"], session, ids, as_list(envelope.get("findings"))))
+            called = min(called, at) if called and at else EARLIEST
+            self.reviews.append(Review(called, at or LATEST, call["name"], session, ids, as_list(envelope.get("findings"))))
         elif call["name"] == COMPLETION_TOOL:
-            self.unlisted_completions.append((at or EARLIEST, session))
+            self.unlisted_completions.append((at or LATEST, session))
 
     @staticmethod
     def latest(reviews):
-        """Return the most recent of reviews, more than one when their times
-        are equal: nothing says which of those came last."""
-        last = max((review.at for review in reviews), default=None)
-        return [review for review in reviews if review.at == last]
+        """Return the reviews that no other was called after, more than one
+        when they overlapped: nothing says which of those came last."""
+        return [review for review in reviews if not any(other.called > review.at for other in reviews)]
 
     def open_in(self, session):
         """Return the base ids open in session: each one a review listed, until
@@ -331,11 +333,12 @@ class Transcripts:
                 if not any(other.called > review.at and finding not in other.ids for other in own)}
 
     def superseded(self, session):
-        """Report whether a later task of the same title, also declared as
-        agent code, replaced session. One without agent_code: true is never
-        checked for text matching, so it replaces nothing."""
+        """Report whether a task of the same title, also declared as agent code
+        and opened by a later call, replaced session. One without
+        agent_code: true is never checked for text matching, so it replaces
+        nothing."""
         own = [spec for spec in self.specs if spec.session == session]
-        return any(other.agent_code and other.session != session and other.title == spec.title and other.at > spec.at
+        return any(other.agent_code and other.session != session and other.title == spec.title and other.called > spec.at
                    for spec in own for other in self.specs)
 
     def open_ids(self):
@@ -354,15 +357,16 @@ class Transcripts:
         """Return the override of each id open in session when overrides cover
         everything its last validate_completion blocks on, and {} when another
         critical or major finding, or an id without an override, remains, when
-        that last result does not say which ids are open, or when it is not
-        later than reopened."""
+        that last result does not say which ids are open, or when it was not
+        called after reopened. Reviews that overlapped count as last together."""
         completions = self.latest([review for review in self.reviews
                                    if review.session == session and review.tool == COMPLETION_TOOL])
-        if not completions or (reopened and completions[0].at <= reopened) or any(
+        if not completions or (reopened and any(review.called <= reopened for review in completions)) or any(
                 isinstance(item, dict) and item.get("severity") in ("critical", "major")
                 and item.get("category") != "text_matching" for review in completions for item in review.findings):
             return {}
-        if any(lost == session and at >= completions[0].at for at, lost in self.unlisted_completions):
+        if any(lost == session and not any(review.called > at for review in completions)
+               for at, lost in self.unlisted_completions):
             return {}
         overrides = {finding: self.override_for(finding) for finding in sorted(self.open_in(session))}
         return overrides if all(overrides.values()) else {}

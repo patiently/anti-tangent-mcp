@@ -38,9 +38,9 @@ def review(minute, ids, session="s1", tool="check_progress", findings=None, drop
     return call(minute, tool, {"session_id": session}, envelope, persisted, error, called)
 
 
-def spec(minute, session, title="Route the reply", error=False, **given):
+def spec(minute, session, title="Route the reply", error=False, called=None, **given):
     return call(minute, "validate_task_spec", {"task_title": title, "goal": "g", **given},
-                {"tool": "validate_task_spec", "session_id": session, "verdict": "pass", "findings": []}, False, error)
+                {"tool": "validate_task_spec", "session_id": session, "verdict": "pass", "findings": []}, False, error, called)
 
 
 def call(minute, tool, given, envelope, persisted=False, error=False, called=None):
@@ -53,6 +53,12 @@ def call(minute, tool, given, envelope, persisted=False, error=False, called=Non
         {"type": "user", "timestamp": at(minute), "toolUseResult": text, "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": call_id, "content": inline, **({"is_error": True} if error else {})}]}},
     ]
+
+
+def untimed(records, end):
+    """The records of one call without the time of its "call" or "result"."""
+    del records[("call", "result").index(end)]["timestamp"]
+    return records
 
 
 def human(minute, text, source="typed", **extra):
@@ -235,9 +241,20 @@ class CheckShipTest(unittest.TestCase):
                 self.assert_allowed(self.run_hook(main, after, subagent=[subagent]))
 
     def test_a_review_whose_call_has_no_time_closes_nothing(self):
-        untimed = review(2, [], tool="validate_completion")
-        del untimed[0]["timestamp"]
-        self.assert_refused(self.run_hook(review(1, [ID]), untimed))
+        clean = untimed(review(2, [], tool="validate_completion"), "call")
+        self.assert_refused(self.run_hook(review(1, [ID]), clean))
+
+    def test_a_listing_without_a_time_puts_no_override_after_it(self):
+        listing = untimed(review(4, [ID]), "result")
+        for minute in (2, 6):
+            with self.subTest(minute):
+                self.assert_refused(self.run_hook(listing, human(minute, OVERRIDE)))
+        self.assert_refused(self.run_hook(listing, human(2, OVERRIDE), review(5, [ID])))
+        self.assert_allowed(self.run_hook(listing, review(5, [ID]), human(6, OVERRIDE)))
+
+    def test_a_listing_without_a_time_is_not_closed_by_a_review(self):
+        clean = review(3, [], tool="validate_completion", called=2)
+        self.assert_refused(self.run_hook(clean, untimed(review(4, [ID]), "result")))
 
     def test_a_clean_session_does_not_close_anothers_id(self):
         self.assert_refused(self.run_hook(review(1, [ID]), review(2, [], session="s2")))
@@ -259,6 +276,9 @@ class CheckShipTest(unittest.TestCase):
             "an earlier session": spec(0, "s0", agent_code=True),
             "agent_code absent": spec(3, "s2"),
             "agent_code false": spec(3, "s2", agent_code=False),
+            "a call that overlapped the first": spec(3, "s2", agent_code=True, called=0),
+            "a call without a time": untimed(spec(3, "s2", agent_code=True), "call"),
+            "a result without a time": untimed(spec(3, "s2", agent_code=True), "result"),
         }.items():
             with self.subTest(name):
                 self.assert_refused(after(later))
@@ -420,11 +440,17 @@ class TaskCloseTest(unittest.TestCase):
         # Closed at 4 and reopened at 5; the close under test comes last.
         reopened = (human(3, OVERRIDE), self.update(4, "completed"), self.update(5, "in_progress"))
         before, after = self.completion(1, [ID]), self.completion(6, [ID])
+        batched = self.completion(6, [ID], called=4)
+        no_call_time = untimed(self.completion(6, [ID]), "call")
         for name, code, main, subagent in (
             ("a pasted copy of the subagent's earlier review", 2, (*reopened, self.pasted(7)), [before]),
             ("a pasted copy of this session's earlier review", 2, (before, *reopened, self.pasted(7)), []),
             ("a new review in a subagent", 0, (*reopened, self.pasted(7)), [before, after]),
             ("a new review in this session", 0, (before, *reopened, after), []),
+            ("a call in the batch that reopened it", 2, (batched[:1], *reopened, batched[1:], human(7, OVERRIDE)), []),
+            ("a subagent's call from before the reopen", 2, (*reopened, self.pasted(7), human(7, OVERRIDE)), [batched]),
+            ("a new review whose call has no time", 2, (*reopened, no_call_time, human(7, OVERRIDE)), []),
+            ("a review whose call has no time, without a reopen", 0, (no_call_time, human(7, OVERRIDE)), []),
             ("a second in_progress without a close", 0, (human(3, OVERRIDE), self.update(5, "in_progress"), self.pasted(7)), [before]),
             ("the close under test already recorded", 0, (self.pasted(2), human(3, OVERRIDE), self.update(8, "completed")), [before]),
         ):
@@ -434,6 +460,9 @@ class TaskCloseTest(unittest.TestCase):
     def test_anything_else_still_reopens_it(self):
         major = {"id": OTHER, "severity": "major", "category": "correctness", "evidence": "e"}
         lost = {"id": OTHER, "severity": "critical", "category": "session_not_found", "evidence": "e"}
+
+        def expired(minute, called=None):
+            return review(minute, [], tool="validate_completion", findings=[lost], drop_key=True, verdict="fail", called=called)
         for name, main in {
             "no override": (self.completion(1, [ID]),),
             "override written by the agent": (self.completion(1, [ID]), report(3, OVERRIDE)),
@@ -441,8 +470,15 @@ class TaskCloseTest(unittest.TestCase):
             "an id a later check_progress opened": (self.completion(1, [ID]), human(3, OVERRIDE), review(4, [ID, OTHER])),
             "another major finding": (self.completion(1, [ID], major), human(3, OVERRIDE)),
             "a failed retry after the override": (self.completion(1, [ID]), human(3, OVERRIDE), self.completion(4, [ID], major)),
-            "a failed retry on an expired session": (self.completion(1, [ID]), human(3, OVERRIDE), review(
-                4, [], tool="validate_completion", findings=[lost], drop_key=True, verdict="fail")),
+            "a failed retry on an expired session": (self.completion(1, [ID]), human(3, OVERRIDE), expired(4)),
+            "a retry on an expired session whose result has no time": (
+                self.completion(1, [ID]), human(3, OVERRIDE), untimed(expired(4), "result")),
+            "an expired session's answer that overlapped the last review": (
+                expired(3, called=2), self.completion(4, [ID], called=1), human(5, OVERRIDE)),
+            "another major finding in a review whose result has no time": (
+                self.completion(1, [ID]), human(3, OVERRIDE), untimed(self.completion(4, [ID], major), "result")),
+            "another major finding in a review that overlapped the last": (
+                self.completion(3, [ID], major, called=2), self.completion(4, [ID], called=1), human(5, OVERRIDE)),
             "a fail with nothing open": (self.completion(1, [], major), human(3, OVERRIDE)),
             "another major finding in a review tied with the last": (
                 self.completion(1, [ID], major), self.completion(1, [ID]), human(3, OVERRIDE)),
