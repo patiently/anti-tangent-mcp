@@ -92,7 +92,7 @@ A spec-driven run (core §1) is one task unless you split it. After reading the 
 code, split when both hold: its parts can be built and checked separately
 (disjoint files, or a layer another needs), and it pays: 6+ acceptance criteria, or one
 part earns a lower tier than the rest. A spec's optional `## Implementation outline`
-(authoring.md §3.12) is a proposal you may change. Tell the human the decision and why, in one line.
+(authoring.md §3.12) is a proposal you may change. Tell the human the decision and why in one line.
 
 **Plan file.** Write `<the spec's date and topic>-plan.md` beside the spec. It opens with the
 criterion → task mapping: exactly one task owns each spec criterion, and a task may add its own.
@@ -102,7 +102,7 @@ Then the comment-policy pointer line (authoring.md §3.9), then one `### Task N:
 
 **Waves.** A wave is every task whose dependencies are done. Dispatch it as parallel subagent
 calls in one message; run the full suite before the next wave. The tasks share the worktree,
-branch and index. Implementers do not read this part, so each prompt carries the §4.2 clause,
+branch and index. Each prompt carries the §4.2 clause,
 `dispatch_tier`, `plan_run_id`, `task_index` and these rules:
 
 - Commit only your Files, by pathspec: `git add -- <Files> && git commit -m "…" -- <Files>`. A
@@ -119,12 +119,12 @@ branch and index. Implementers do not read this part, so each prompt carries the
   `tier`, `model`, `files` and, once reported, `anti_tangent_session_id`.
 - **Two gates:** "Full test suite and integration check", blocked by every task, then "Review and
   open the pull request" (in the sandbox, `/review-now finishup`), blocked by the first. Mark a
-  gate `in_progress` once its blockers are closed and before you work on it. If you dispatch
+  gate `in_progress` once its blockers close, before you work on it. If you dispatch
   implementers for it, store the last one's session id as the gate's `anti_tangent_session_id`
   before closing it.
 
-The guard refuses a gate that skips these steps, and any close without a passing review from the
-stored session.
+The guard refuses a gate that skips these steps, and any close without the stored session's passing
+review. A lightweight dispatch has no id: run it in the foreground, or use the full clause.
 
 **Report.** After the last task, call `plan_run_report`. The pull request carries
 `anti-tangent-plan-run:`, no session lines (outcome.md).
@@ -132,10 +132,10 @@ stored session.
 **When a wave goes wrong:**
 
 - `parallel_file_overlap`: add a dependency between the two tasks, or merge them.
-- An implementer stops for a file outside its Files: add it if no parallel task holds that file;
+- An implementer stops for a file outside its Files: add it if no parallel task holds it;
   otherwise wait, or redispatch after the other task.
 - `redispatch_tier` on one task: redispatch it alone, one tier up. Its dependents wait;
-  the rest of the wave continues.
+  the rest continue.
 - The suite fails after a wave: attribute it by the failing files and redispatch that task with the
   failure, same tier. If you cannot, stop and ask the human.
 

@@ -320,12 +320,12 @@ def background_report(entry):
         return ""
     if not isinstance(text, str):
         return ""
-    # The harness writes the report between <result> tags with no line break,
-    # so its first and last lines share a line with a tag. Every pattern that
-    # reads an envelope matches whole lines.
-    text = RESULT_OPEN_RE.sub("<result>\n", text, count=1)
-    head, tag, tail = text.rpartition("</result>")
-    return head + "\n" + tag + tail if tag else text
+    # The harness writes each report between <result> tags with no line break,
+    # so its first and last lines share a line with a tag, and one entry can
+    # batch several reports. Every pattern that reads an envelope matches
+    # whole lines.
+    text = RESULT_OPEN_RE.sub("<result>\n", text)
+    return text.replace("</result>", "\n</result>")
 
 for idx, line in enumerate(lines):
     try: entry = json.loads(line)

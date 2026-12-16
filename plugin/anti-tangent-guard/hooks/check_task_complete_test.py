@@ -135,6 +135,17 @@ class CheckTaskCompleteTest(unittest.TestCase):
                 self.assert_blocked("TASK CLOSED ON A FAILED",
                                     [report(envelope("S1")), deliver(bare("fail"))], "S1")
 
+    def test_every_report_batched_in_one_entry_is_read(self):
+        def bare(verdict):
+            return ("anti-tangent envelope\n  tool:          validate_completion\n"
+                    f"  verdict:       {verdict}\n  session_id:    S1")
+
+        def batch(verdict):
+            return {**user(wrapped("another session\nnothing to see") + "\n" + wrapped(bare(verdict))),
+                    "origin": {"kind": "task-notification"}}
+        self.assert_allowed([batch("pass")], "S1")
+        self.assert_blocked("TASK CLOSED ON A FAILED", [report(envelope("S1")), batch("fail")], "S1")
+
     def test_envelope_in_an_ordinary_message_does_not_count(self):
         for route, entry in {"user": user(envelope("S1")), "queued": queued(envelope("S1"), "human")}.items():
             with self.subTest(route):

@@ -235,5 +235,15 @@ func TestListedPaths_EveryLabelledBulletOfTheFilesSection(t *testing.T) {
 		ListedPaths(body))
 	assert.Nil(t, ListedPaths("**Files:**\n- `pkg/unlabelled.go`\n- no label here\n"),
 		"a bullet with no `label:` contributes nothing, even when it names a path")
+	for _, header := range []string{
+		"- **Depends on**: none",
+		"- **Depends on:** `pkg/dep.go`",
+		"* **Tier:** standard - follows `pkg/tier.go`",
+		"- **Tier**: cheap, see `pkg/tier.go`",
+	} {
+		assert.Equal(t, []string{"a.go", "b.go"},
+			ListedPaths("**Files:**\n- Create: `a.go`\n"+header+"\n- Modify: `b.go`\n"),
+			"header %q is not a file bullet and does not end the section", header)
+	}
 	assert.Nil(t, ListedPaths("### Task 2: y\n\n**Goal:** g\n"), "no Files section lists nothing")
 }
