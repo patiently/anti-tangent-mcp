@@ -240,6 +240,7 @@ func (h *handlers) ExtractProjectKnowledge(ctx context.Context, _ *mcp.CallToolR
 
 	// 10. Prepend the clamp finding (no-op when clamp is zero).
 	result = prependExtractClamp(result, clamp)
+	result.Verdict, result.Findings = settleOwnVerdict(result.Verdict, result.Findings)
 
 	// 11. Populate the deferred logger's + stats recorder's view (which write
 	// the one structured JSON line on stderr and the one events.jsonl record

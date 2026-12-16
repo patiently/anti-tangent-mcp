@@ -2725,7 +2725,7 @@ func TestRenderPlanFindingsOnly_ShowsEarlierPlanFindingsInTheSuffixOnly(t *testi
 func TestImplementationGuidance(t *testing.T) {
 	lean, err := LeanGuidance()
 	require.NoError(t, err)
-	got, err := ImplementationGuidance()
+	got, err := ImplementationGuidance(false)
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(got, lean), "lean ruleset comes first")
 	for _, anchor := range []string{

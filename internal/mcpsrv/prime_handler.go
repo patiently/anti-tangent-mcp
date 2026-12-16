@@ -219,6 +219,7 @@ func (h *handlers) PrimeProjectKnowledge(ctx context.Context, _ *mcp.CallToolReq
 
 	// 11. Prepend the clamp finding (no-op when clamp is zero).
 	result = prependPrimeClamp(result, clamp)
+	result.Verdict, result.Findings = settleOwnVerdict(result.Verdict, result.Findings)
 
 	// 12. Populate the deferred logger's + stats recorder's view (which write
 	// the one structured JSON line on stderr and the one events.jsonl record

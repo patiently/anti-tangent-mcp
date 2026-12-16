@@ -50,6 +50,7 @@
             "correctness",
             "test_adequacy",
             "boundary_violation",
+            "text_matching",
             "contradicted_codebase_claim",
             "kb_gap",
             "ambiguous_pick",

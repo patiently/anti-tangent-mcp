@@ -60,10 +60,10 @@ func dropUnrequestedBoundaryViolations(fs []verdict.Finding, hasRules, agentNetw
 func applyPlanAgentNetwork(pr *verdict.PlanResult, tasks []planparser.RawTask, planKind string, rules []string) {
 	agentNetwork := planKind == planparser.PlanKindAgentNetwork
 	hasRules := len(rules) > 0
-	pr.PlanFindings = dropUnrequestedBoundaryViolations(pr.PlanFindings, hasRules, agentNetwork)
+	pr.PlanFindings = dropUnrequestedBoundaryViolations(settleTextMatches(pr.PlanFindings, false), hasRules, agentNetwork)
 	for i, idx := range parsedTaskIndexes(pr.Tasks, tasks) {
 		t := &pr.Tasks[i]
-		t.Findings = dropUnrequestedBoundaryViolations(t.Findings, hasRules, agentNetwork)
+		t.Findings = dropUnrequestedBoundaryViolations(settleTextMatches(t.Findings, false), hasRules, agentNetwork)
 		t.PlanKind = planKind
 		if idx < 0 {
 			continue

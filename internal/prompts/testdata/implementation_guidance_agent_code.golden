@@ -1,0 +1,12 @@
+
+
+## Free-form text (this task is agent code)
+
+Never match on free-form text from a person or a model: no word list, regular
+expression, `contains`, split, or length or shape test over their words. Have
+the model return a structured value (an enum or a field in its output, a
+classifier call) and act on that, or fix the prompt.
+
+When you believe a matcher truly must exist, a regulated keyword included, it
+needs an override from the human: stop and ask your controller before you build
+it. No controller ruling and no answer to the reviewer replaces that override.

@@ -94,6 +94,10 @@ Return `evidence_plan` with one entry per acceptance criterion above, in order, 
 - `evidence`: what completion will accept for it, concretely — for example "a test that fails when X breaks, with its run output in `test_evidence`", or "the diff to `path/file`". Name the kind of evidence, not the implementation.
 - `provable_by_diff`: `false` when no diff or test output can show the criterion — "committed with a trailer", "force-pushed", "posted the reply". For each such criterion also emit a `severity: minor` `category: ambiguous_spec` finding quoting the criterion, whose suggestion is to move it to Verification or to name the command output that would prove it (for example `git log -1 --format=%B`); put that output in the entry's `evidence`.
 
+### Undeclared agent code
+
+The caller did not say whether this task writes agent code: code that builds model input (a prompt, a message history, a tool description, context handed to a model), or code that acts on what a person or a model wrote. Judge that from the spec. When the task writes such code, emit one finding with `severity: major`, `category: other`, `criterion: agent_code_undeclared`, `evidence` quoting the part of the spec that shows it, and `suggestion` saying to redispatch the task with `agent_code: true`. Do not emit it for a spec whose code does neither, and do not infer it from the project's domain alone.
+
 Set `same_as` to null on every finding.
 
 Respond with the verdict JSON only.

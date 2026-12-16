@@ -118,7 +118,13 @@ type PreInput struct {
 	// DispatchTier is the implementer's tier: cheap, standard, frontier or
 	// empty.
 	DispatchTier string
+	// AgentCode is the caller's agent_code argument, nil when it sent none.
+	// Only nil asks the reviewer to judge whether the task is agent code.
+	AgentCode *bool
 }
+
+// AgentCodeUnset reports whether the caller left agent_code out.
+func (in PreInput) AgentCodeUnset() bool { return in.AgentCode == nil }
 
 // TierRuleOn reports whether the prompt shows the tier rule: only a tier below
 // frontier can be underprovisioned.
@@ -137,6 +143,10 @@ type MidInput struct {
 	WorkingOn         string
 	Files             []File
 	Questions         []string
+	// Diff is the task's changes so far, as a unified diff. With AgentCode it
+	// also renders the text-matching section, which judges added lines only.
+	Diff      string
+	AgentCode bool
 }
 
 // PriorFinding is a finding from the task's previous validate_completion
@@ -259,6 +269,8 @@ type PostInput struct {
 	EvidencePlan            []EvidencePlanRow
 	EvidencePointers        []EvidencePointer
 	EvidencePointersUnbound bool
+	// AgentCode renders the text-matching section when FinalDiff is also set.
+	AgentCode bool
 }
 
 // EvidencePlanRow is one evidence plan entry as the completion prompt shows
@@ -469,8 +481,9 @@ func LeanGuidance() (string, error) {
 
 // ImplementationGuidance is what validate_task_spec hands an implementer: the
 // lean build ruleset, then the working practice, which includes the
-// test-value and debugging text post.tmpl judges against.
-func ImplementationGuidance() (string, error) {
+// test-value and debugging text post.tmpl judges against. agentCode adds the
+// rule against matching on free-form text.
+func ImplementationGuidance(agentCode bool) (string, error) {
 	lean, err := LeanGuidance()
 	if err != nil {
 		return "", err
@@ -479,7 +492,15 @@ func ImplementationGuidance() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return lean + "\n" + practice, nil
+	guidance := lean + "\n" + practice
+	if !agentCode {
+		return guidance, nil
+	}
+	rule, err := render("text_matching_guidance", nil)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(guidance, "\n") + "\n\n" + rule, nil
 }
 
 // NewContextFilesNonce returns a fresh random hex token (crypto/rand-backed).
