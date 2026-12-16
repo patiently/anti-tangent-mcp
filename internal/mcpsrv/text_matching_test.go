@@ -3,6 +3,7 @@ package mcpsrv
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -216,6 +217,60 @@ func TestTextMatching_OpenSet(t *testing.T) {
 	assert.Equal(t, "pass", done.Verdict)
 }
 
+// overlapReviewer runs during once, inside its next review, so another call on
+// the session lands while that review is in flight.
+type overlapReviewer struct {
+	*fakeReviewer
+	during func()
+}
+
+func (r *overlapReviewer) Review(ctx context.Context, req providers.Request) (providers.Response, error) {
+	if during := r.during; during != nil {
+		r.during = nil
+		during()
+	}
+	return r.fakeReviewer.Review(ctx, req)
+}
+
+func TestTextMatching_CompletionKeepsWhatAnOverlappingReviewOpened(t *testing.T) {
+	a, b := optOutCriterion, "text_matching:bot/reply.py:is_yes"
+	for name, c := range map[string]struct {
+		during func(t *testing.T, h *handlers, rv *fakeReviewer, sid string)
+		open   string
+	}{
+		"another id opened, and the one open at the start closes": {
+			during: func(t *testing.T, h *handlers, rv *fakeReviewer, sid string) {
+				progressWith(t, h, rv, CheckProgressArgs{SessionID: sid, Diff: optOutDiff}, reviewerFindingsResp(textMatchObj(b, "")))
+			},
+			open: b,
+		},
+		"the same id closed and opened again": {
+			during: func(t *testing.T, h *handlers, rv *fakeReviewer, sid string) {
+				require.Empty(t, completeWith(t, h, rv, diffArgs(sid), passResp("m")).HumanOverrideRequired)
+				progressWith(t, h, rv, CheckProgressArgs{SessionID: sid, Diff: optOutDiff}, reviewerFindingsResp(textMatchObj(a, "")))
+			},
+			open: a,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, rv := newRulingsHandlers(t)
+			overlap := &overlapReviewer{fakeReviewer: rv}
+			h.deps.Reviews = providers.Registry{"anthropic": overlap}
+			sid := startAgentTask(t, h, rv)
+			progressWith(t, h, rv, CheckProgressArgs{SessionID: sid, Diff: optOutDiff}, reviewerFindingsResp(textMatchObj(a, "")))
+
+			overlap.during = func() {
+				c.during(t, h, rv, sid)
+				rv.resp = passResp("m")
+			}
+			requireOpen(t, completeWith(t, h, rv, diffArgs(sid), passResp("m")), textMatchID(c.open))
+
+			done := completeWith(t, h, rv, diffArgs(sid), passResp("m"))
+			assert.Equal(t, []string{}, done.HumanOverrideRequired, "the next complete review closes it")
+		})
+	}
+}
+
 func TestTextMatching_RejectionsListTheOpenIDs(t *testing.T) {
 	h, rv := newRulingsHandlers(t)
 	sid := startAgentTask(t, h, rv)
@@ -309,21 +364,40 @@ func TestTextMatching_DroppedWhereTheSectionWasNotRendered(t *testing.T) {
 		_, pr, err := h.ValidatePlan(context.Background(), nil, ValidatePlanArgs{PlanText: agentNetworkPlanText, BoundaryRules: testRules})
 		require.NoError(t, err)
 		assert.NotContains(t, findingCategories(planFindings(pr)), verdict.CategoryTextMatching)
+		assert.Equal(t, verdict.VerdictPass, pr.PlanVerdict)
+		assert.Equal(t, verdict.VerdictPass, pr.Tasks[1].Verdict)
 	})
 	t.Run("prime and extract", func(t *testing.T) {
-		withFinding := func(raw string) providers.Response {
-			obj := `{"severity":"minor","category":"text_matching","criterion":"c","evidence":"e","suggestion":"s"}`
-			return providers.Response{RawJSON: []byte(strings.Replace(raw, `"findings": []`, `"findings": [`+obj+`]`, 1)), Model: "m"}
+		const asked = `{"severity":"%s","category":"other","criterion":"kept","evidence":"e","suggestion":"s"}`
+		dropped := `{"severity":"critical","category":"text_matching","criterion":"c","evidence":"e","suggestion":"s"}`
+		for _, c := range []struct {
+			name, verdict, findings string
+			want                    verdict.Verdict
+		}{
+			{"a fail with nothing else behind it", "fail", dropped, verdict.VerdictPass},
+			{"a warn with only a minor left", "warn", dropped + "," + fmt.Sprintf(asked, "minor"), verdict.VerdictPass},
+			{"a fail another major backs", "fail", dropped + "," + fmt.Sprintf(asked, "major"), verdict.VerdictFail},
+			{"a pass is never raised", "pass", dropped + strings.Repeat(","+fmt.Sprintf(asked, "minor"), 3), verdict.VerdictPass},
+			{"nothing dropped", "fail", fmt.Sprintf(asked, "minor"), verdict.VerdictFail},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				respond := func(raw string) providers.Response {
+					raw = strings.Replace(raw, `"verdict": "pass"`, `"verdict": "`+c.verdict+`"`, 1)
+					return providers.Response{RawJSON: []byte(strings.Replace(raw, `"findings": []`, `"findings": [`+c.findings+`]`, 1)), Model: "m"}
+				}
+				h, rv := newRulingsHandlers(t)
+				rv.resp = respond(primePassRaw)
+				_, prime, err := h.PrimeProjectKnowledge(context.Background(), nil, primeArgs())
+				require.NoError(t, err)
+				assert.Empty(t, findingByCriterion(prime.Findings, "c"))
+				assert.Equal(t, c.want, prime.Verdict)
+				rv.resp = respond(extractPassRaw)
+				_, extract, err := h.ExtractProjectKnowledge(context.Background(), nil, extractArgs())
+				require.NoError(t, err)
+				assert.Empty(t, findingByCriterion(extract.Findings, "c"))
+				assert.Equal(t, c.want, extract.Verdict)
+			})
 		}
-		h, rv := newRulingsHandlers(t)
-		rv.resp = withFinding(primePassRaw)
-		_, prime, err := h.PrimeProjectKnowledge(context.Background(), nil, primeArgs())
-		require.NoError(t, err)
-		assert.Empty(t, findingByCriterion(prime.Findings, "c"))
-		rv.resp = withFinding(extractPassRaw)
-		_, extract, err := h.ExtractProjectKnowledge(context.Background(), nil, extractArgs())
-		require.NoError(t, err)
-		assert.Empty(t, findingByCriterion(extract.Findings, "c"))
 	})
 }
 

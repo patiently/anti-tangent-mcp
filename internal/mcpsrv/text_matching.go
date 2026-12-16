@@ -56,6 +56,24 @@ func settleTextMatches(fs []verdict.Finding, rendered bool) []verdict.Finding {
 	return out
 }
 
+// settleOwnVerdict removes the text_matching findings of a tool whose prompt
+// never asks for them and whose verdict is the reviewer's own, not derived from
+// the findings. When one was removed and no critical or major finding is left,
+// a verdict worse than pass falls to what the remaining findings support. Call
+// it once every other finding has joined fs.
+func settleOwnVerdict(v verdict.Verdict, fs []verdict.Finding) (verdict.Verdict, []verdict.Finding) {
+	kept := settleTextMatches(fs, false)
+	if len(kept) == len(fs) || v == verdict.VerdictPass {
+		return v, kept
+	}
+	for _, f := range kept {
+		if f.Severity != verdict.SeverityMinor {
+			return v, kept
+		}
+	}
+	return verdict.FinalizeVerdict(verdict.Result{Findings: kept}).Verdict, kept
+}
+
 // textMatchIDs lists the base id of every text_matching finding in fs, once.
 func textMatchIDs(fs []verdict.Finding) []string {
 	var ids []string

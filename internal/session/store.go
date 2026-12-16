@@ -164,10 +164,25 @@ func (s *Store) TextMatches(id string) (open []string, agentCode, ok bool) {
 	return openTextMatches(sess), sess.AgentCode, true
 }
 
-// UpdateTextMatches records the text_matching base ids one review raised.
-// replace closes every id the review did not raise; pass it only for a complete
-// review of a completion diff.
-func (s *Store) UpdateTextMatches(id string, raised []string, replace bool) {
+// TextMatchRevision returns the session's count of text_matching updates, for
+// a review to pass to UpdateTextMatches when it ends. It is 0 for a session
+// that does not exist.
+func (s *Store) TextMatchRevision(id string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if sess, ok := s.sessions[id]; ok {
+		return sess.TextMatchRevision
+	}
+	return 0
+}
+
+// UpdateTextMatches records the text_matching base ids one review raised, and
+// closes every other id last raised at revision closeThrough or before. A
+// complete review of a completion diff passes the TextMatchRevision read when
+// it started: reviews on one session can overlap, and an id another review
+// raised meanwhile may come from a newer diff. Any other review passes 0, which
+// closes nothing.
+func (s *Store) UpdateTextMatches(id string, raised []string, closeThrough int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[id]
@@ -175,21 +190,25 @@ func (s *Store) UpdateTextMatches(id string, raised []string, replace bool) {
 		return
 	}
 	if sess.TextMatches == nil {
-		sess.TextMatches = map[string]bool{}
+		sess.TextMatches = map[string]TextMatch{}
 	}
-	for base := range sess.TextMatches {
-		sess.TextMatches[base] = sess.TextMatches[base] && !replace
+	sess.TextMatchRevision++
+	for base, match := range sess.TextMatches {
+		if match.RaisedAt <= closeThrough {
+			match.Open = false
+			sess.TextMatches[base] = match
+		}
 	}
 	for _, base := range raised {
-		sess.TextMatches[base] = true
+		sess.TextMatches[base] = TextMatch{Open: true, RaisedAt: sess.TextMatchRevision}
 	}
 	sess.LastAccessed = time.Now()
 }
 
 func openTextMatches(sess *Session) []string {
 	open := make([]string, 0, len(sess.TextMatches))
-	for base, isOpen := range sess.TextMatches {
-		if isOpen {
+	for base, match := range sess.TextMatches {
+		if match.Open {
 			open = append(open, base)
 		}
 	}

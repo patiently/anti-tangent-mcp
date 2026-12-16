@@ -56,6 +56,14 @@ func TestRenderPost_TextMatching(t *testing.T) {
 	out, err := RenderPost(in)
 	require.NoError(t, err)
 	golden(t, "post_with_text_matching", out.System+"\n---USER---\n"+out.User)
+	const severityRule = "OR for any `text_matching` finding"
+	assert.Contains(t, out.User, severityRule)
+
+	notAgentCode := in
+	notAgentCode.AgentCode = false
+	other, err := RenderPost(notAgentCode)
+	require.NoError(t, err)
+	assert.NotContains(t, other.User, severityRule)
 
 	in.FinalDiff, in.Files = "", []File{{Path: "bot/reply.py", Content: "x"}}
 	noDiff, err := RenderPost(in)

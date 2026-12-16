@@ -698,7 +698,7 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 	}
 	assignEnvelopeIDs(&env)
 	if textMatching {
-		h.deps.Sessions.UpdateTextMatches(sess.ID, textMatchIDs(env.Findings), false)
+		h.deps.Sessions.UpdateTextMatches(sess.ID, textMatchIDs(env.Findings), 0)
 	}
 	env = h.withHumanOverride(env)
 
@@ -1941,6 +1941,9 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	if args.Summary == "" {
 		return nil, Envelope{}, errors.New("summary is required")
 	}
+	// Read before the diff is, so that an id another review opens from here on
+	// is newer than the diff this call judges.
+	textMatchRevision := h.deps.Sessions.TextMatchRevision(args.SessionID)
 
 	// 2. final_diff / final_diff_path, and test_evidence / test_evidence_path,
 	// are mutually exclusive.
@@ -2377,7 +2380,11 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	}
 	if !lightweight {
 		if textMatching {
-			h.deps.Sessions.UpdateTextMatches(sess.ID, textMatchIDs(reviewer), !out.Truncated && !out.Result.Partial)
+			closeThrough := 0
+			if !out.Truncated && !out.Result.Partial {
+				closeThrough = textMatchRevision
+			}
+			h.deps.Sessions.UpdateTextMatches(sess.ID, textMatchIDs(reviewer), closeThrough)
 		}
 		env.SessionID = sess.ID
 		env = h.withHumanOverride(env)

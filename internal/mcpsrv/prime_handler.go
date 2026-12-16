@@ -207,8 +207,6 @@ func (h *handlers) PrimeProjectKnowledge(ctx context.Context, _ *mcp.CallToolReq
 		return nil, verdict.PrimeResult{}, err
 	}
 
-	result.Findings = settleTextMatches(result.Findings, false)
-
 	// 10. Post-processing: KBStore-aware bm_commands gating and
 	// kb_store_mismatch findings. Use an EMPTY slice (NOT nil) so the
 	// strict-schema "bm_commands required" invariant holds if the result is
@@ -221,6 +219,7 @@ func (h *handlers) PrimeProjectKnowledge(ctx context.Context, _ *mcp.CallToolReq
 
 	// 11. Prepend the clamp finding (no-op when clamp is zero).
 	result = prependPrimeClamp(result, clamp)
+	result.Verdict, result.Findings = settleOwnVerdict(result.Verdict, result.Findings)
 
 	// 12. Populate the deferred logger's + stats recorder's view (which write
 	// the one structured JSON line on stderr and the one events.jsonl record

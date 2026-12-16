@@ -272,7 +272,11 @@ func TestStore_TextMatchesOpenSet(t *testing.T) {
 		{"f_a", false, []string{"f_a", "f_b"}}, // adding keeps what is open
 		{"f_c", true, []string{"f_c"}},         // replacing closes the rest
 	} {
-		s.UpdateTextMatches(sess.ID, []string{step.raised}, step.replace)
+		closeThrough := 0
+		if step.replace {
+			closeThrough = s.TextMatchRevision(sess.ID)
+		}
+		s.UpdateTextMatches(sess.ID, []string{step.raised}, closeThrough)
 		open, _, _ = s.TextMatches(sess.ID)
 		assert.Equal(t, step.want, open)
 	}
