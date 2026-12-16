@@ -41,8 +41,6 @@ func raisesUndeclaredAgentCode(fs []verdict.Finding) bool {
 // settleTextMatches removes the text_matching findings of a review whose prompt
 // did not carry the text-matching section, since the reviewer had no rule to
 // judge against, and makes the rest critical whatever severity they came with.
-// A well-formed criterion loses the spaces around its parts, which the id would
-// otherwise count as a different matcher.
 func settleTextMatches(fs []verdict.Finding, rendered bool) []verdict.Finding {
 	out := make([]verdict.Finding, 0, len(fs))
 	for _, f := range fs {
@@ -51,13 +49,7 @@ func settleTextMatches(fs []verdict.Finding, rendered bool) []verdict.Finding {
 				continue
 			}
 			f.Severity = verdict.SeverityCritical
-			if namesTextMatch(f.Criterion) {
-				parts := strings.SplitN(f.Criterion, ":", 3)
-				for i, part := range parts {
-					parts[i] = strings.TrimSpace(part)
-				}
-				f.Criterion = strings.Join(parts, ":")
-			}
+			f.Criterion = trimTextMatch(f.Criterion)
 		}
 		out = append(out, f)
 	}
@@ -82,6 +74,19 @@ func namesTextMatch(criterion string) bool {
 	return len(parts) == 3 &&
 		strings.EqualFold(strings.TrimSpace(parts[0]), string(verdict.CategoryTextMatching)) &&
 		strings.TrimSpace(parts[1]) != "" && strings.TrimSpace(parts[2]) != ""
+}
+
+// trimTextMatch removes the spaces around the parts of a well-formed criterion,
+// which would otherwise give the same matcher a different id.
+func trimTextMatch(criterion string) string {
+	if !namesTextMatch(criterion) {
+		return criterion
+	}
+	parts := strings.SplitN(criterion, ":", 3)
+	for i, part := range parts {
+		parts[i] = strings.TrimSpace(part)
+	}
+	return strings.Join(parts, ":")
 }
 
 // malformedTextMatchNote is the one note a call adds when any of its
