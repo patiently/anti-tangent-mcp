@@ -1,6 +1,7 @@
 # Split a spec into tiered, parallel tasks — design
 
-**Status:** approved in brainstorming 2026-12-16.
+**Status:** approved in brainstorming 2026-12-16; corrected the same day after a review against the
+code.
 **Ships from:** `version/0.35.0` (minor).
 **Base commit:** `5932d0c` (v0.33.0). "Unchanged" below means unchanged from that commit.
 **Built in parallel:** `version/0.34.0` (text-matching guard) edits some of the same files; see
@@ -93,19 +94,26 @@ Two facts in the code stand in the way of parallel tasks:
      nothing, so the check covers it. A plan with neither header anywhere never promised that its
      tasks run in parallel, and its findings do not change.
    - A reference already reported as unknown adds no dependency.
+   - **Order check.** A task may depend on one that appears later in the file. The existing
+     `task_order_contradiction` check compares file order, so it must not fire when the modifying task
+     depends, directly or transitively, on the task that creates the path.
 6. **`spec_path` (`validate_plan`).** A new optional argument, the absolute path of the spec the plan
    implements.
    - The server reads it by `plan_path`'s rules: `ANTI_TANGENT_PLAN_ROOTS`, the secret gate, control
      characters. Its size counts toward the plan payload cap with the plan and `project_knowledge`.
      A path that cannot be read, and a file with no text, fail the call with an error naming
-     `spec_path`. A spec that breaks the cap returns the existing too-large response.
+     `spec_path`. A spec that breaks the cap returns the existing too-large response,
+     with the spec's size among the parts it lists.
    - The spec is rendered only in the prompts that make plan-level findings (`plan.tmpl` and
      `plan_findings_only.tmpl`), in a fence longer than any backtick run inside it and labelled as
-     data. It comes after `## What to evaluate`, so the prefix shared with the chunk prompts does not
-     change.
-   - The prompt asks for one plan-level finding per acceptance criterion of the spec that no task
-     owns: `category: missing_acceptance_criterion`, `criterion: spec_criterion_unowned`,
-     `severity: major`, quoting the spec criterion.
+     data. It comes after the `## What to evaluate` heading, so the prefix shared with the chunk
+     prompts does not change. `splitPlanPrompt` splits at the last line that starts with that heading,
+     so a spec containing such a line must not move the split.
+   - When any acceptance criterion of the spec has no owning task, the prompt asks for one
+     plan-level finding: `category: missing_acceptance_criterion`,
+     `criterion: spec_criterion_unowned`, `severity: major`, with one `evidence` line quoting each
+     unowned criterion. One finding, because an id comes from category and criterion: separate ones
+     would share an id, and quick mode caps plan-level findings at three.
    - A round on a known `plan_run_id` whose spec content differs from the earlier round's, including
      a spec added or left out, reviews the whole plan again.
    - The call's log line gains `spec_bytes`.
@@ -127,8 +135,11 @@ Two facts in the code stand in the way of parallel tasks:
 8. **Dispatch in waves (controller).** A wave is every task whose dependencies are done.
    - The controller dispatches a wave as parallel `Agent` calls in one message. Each prompt carries
      the full §4.2 clause, `dispatch_tier`, `plan_run_id`, `task_index` and "commit only your Files".
-   - All tasks share the spec's worktree and branch. Each commits only its own Files
-     (`git add <its Files>`).
+   - All tasks share the spec's worktree, branch and index. Each commits only its own Files, by
+     pathspec: `git add -- <its Files> && git commit -m "…" -- <its Files>`. The pathspec on the
+     commit matters: a bare `git commit` would also take whatever another task has staged.
+   - `**Files:**` lists only what the task writes, whatever the bullet's label, because every listed
+     path counts as an overlap.
    - The full test suite runs after each wave, before the next.
 9. **Task list.** The controller mirrors the run in the host's task list:
    - one entry per plan task, with `addBlockedBy` from `Depends on:`;
@@ -149,11 +160,13 @@ Two facts in the code stand in the way of parallel tasks:
       - a pass signal counts only when its `session_id:` (for a direct call, its input) equals the
         id, and the last such signal gives the verdict;
       - an envelope also counts when it arrives in a background subagent's report: a `user` entry
-        with string content, or a `queued_command` attachment, whose `origin.kind` is
-        `task-notification`. The same text in an ordinary message does not count;
+        with string content and `origin.kind: task-notification`, or an `attachment` of type
+        `queued_command` with `attachment.origin.kind: task-notification`, whose text is
+        `attachment.prompt`. The same text in an ordinary message does not count;
       - the comment scan and the no-session rule look only at that session's calls;
       - with no matching signal, the close is blocked, and the message names the expected id and says
-        to correct the metadata if the task was redispatched.
+        to correct the metadata if the task was redispatched. This is a fifth block condition. It
+        applies whether or not the window shows a protocol task: a stored id says a review is owed.
     - **Without an id,** the hook behaves exactly as today, background reports included.
     - `ANTI_TANGENT_COMPLETION_GUARD=0` turns the new block off with the rest of the completion gate.
 11. **Report and outcome (controller).** `plan_run_report` runs at the end. A split run's pull
@@ -166,12 +179,15 @@ Two facts in the code stand in the way of parallel tasks:
     - **`controller.md`** gets the split rule, the plan file's shape, waves, the task list, the tier
       extension, and what to do when a wave goes wrong. To make room, the detail of §5.6, §5.7 and
       §5.8 moves to a new `docs/team-setup/plan-review-args.md`. Each section keeps its heading, a
-      short summary and a link.
+      short summary and a link, an absolute GitHub URL because the plugin bundles only
+      `docs/protocol/`.
     - **`authoring.md`** gets `Depends on:`, `Tier:` and the Implementation outline. To make room,
       the detail of "Write-time comment guard" is cut to a pointer to the guard's README, which
       already covers it.
     - **`cycle.md`** §7.1 (stages 2 and 3) and §7.2 stop saying that a spec never has parallel
       writers; they point to "Splitting a spec".
+    - **`core.md`** §1's "Two workflows" says a spec-driven run may be split into a plan run. The file
+      is 60 bytes under the cap, so the edit must not make it longer.
     - **`outcome.md`** says which line a split run's pull request carries and who records it.
     - The protocol skill's `SKILL.md` stops describing a spec-driven run as always one implementer
       with no plan.
@@ -180,11 +196,14 @@ Two facts in the code stand in the way of parallel tasks:
 
 ### Relation to 0.34.0
 
-Both versions edit `controller.md`, `check-task-complete`, `handlers.go`, `pre.tmpl` and its golden
-files, `ci.yml`, the plugin manifests and `CHANGELOG.md`. Whichever merges second rebases.
+0.34.0 merges first: the release workflow takes the next minor from `VERSION`, so 0.35.0 cannot be
+released before it. This branch then merges `main` and resolves the overlap. Both versions edit
+`controller.md`, `core.md`, `check-task-complete`, the guard README, `handlers.go`, `prompts.go`,
+`pre.tmpl` and its golden files, `ci.yml`, `check-protocol-docs.sh`, the plugin manifests,
+`marketplace.json`, `README.md` and `CHANGELOG.md`.
 
 - 0.34.0 adds 1,514 bytes to `controller.md`, so this branch keeps that file at or under 14,400 bytes
-  before 0.34.0 is merged in.
+  before the merge, which leaves it under 16,000 after.
 - Versions are chosen to sit above 0.34.0's: `anti-tangent-guard` 0.10.0, `anti-tangent-protocol`
   0.9.0, marketplace 0.16.0.
 - 0.34.0 reads the session id of the last qualifying envelope to look up human overrides. With a
@@ -213,8 +232,8 @@ files, `ci.yml`, the plugin manifests and `CHANGELOG.md`. Whichever merges secon
 |---|---|
 | `parallel_file_overlap` | Add a dependency between the two tasks, or merge them. |
 | An implementer needs a file outside its Files | It stops and reports. The controller extends its Files if no parallel task holds that file; otherwise it waits, or redispatches after the other task. |
-| A test fails in files the implementer does not own | It reports the failure and does not fix it: another task may be mid-edit. |
-| Concurrent commits | Each commits only its own paths. Git's index lock makes one fail; that one retries. |
+| A test or build fails in files the implementer does not own | Another task may be mid-edit, so it does not fix them. It runs its tests in a throwaway worktree of `HEAD` with only its own changes applied, submits that output as test evidence, and reports the failure. |
+| Concurrent commits | Each commits by pathspec. Git's index lock makes one fail; that one retries. |
 | `redispatch_tier` on one task | Redispatch that task alone, one tier up. Its dependents stay blocked; the rest of the wave continues. |
 | The suite fails after a wave | Attribute the failure by the failing task's files and redispatch that task with it, at the same tier. If it cannot be attributed, stop and ask the human. |
 | A spec criterion no task owns | `validate_plan` flags it. Assign it before dispatch. |
@@ -312,7 +331,9 @@ own session's passing review.
    `depends_on_cycle` for a direct and for a transitive cycle.
 3. `validate_plan` returns the plan-level major `parallel_file_overlap`, naming both tasks and the
    path, when two tasks without a dependency between them list the same path, including as `./a.go`
-   against `a.go:57-70`. It does not when one depends on the other, directly or transitively.
+   against `a.go:57-70`. It does not when one depends on the other, directly or transitively. No
+   `task_order_contradiction` is raised for a path created by a later-placed task that the modifying
+   task depends on, directly or transitively.
 4. `validate_plan` returns the plan-level major `tier_invalid` for an unknown tier, naming the task
    and the value.
 5. The findings in criteria 2–4 add no reviewer call (a counting fake reviewer sees the same number of
@@ -324,9 +345,10 @@ own session's passing review.
 7. `validate_plan` accepts `spec_path`.
    - With it, the single-call and findings-only prompts contain the spec and the
      `spec_criterion_unowned` instruction, and the chunk prompts do not. Golden files cover both, and
-     the prefix shared by the findings-only and chunk prompts stays byte-identical.
+     the prefix shared by the findings-only and chunk prompts stays byte-identical, also for a spec
+     with a line reading `## What to evaluate`.
    - A relative, unreadable, out-of-roots or empty `spec_path` fails the call with an error naming
-     `spec_path`. A spec that takes the payload over the plan cap returns the too-large response.
+     `spec_path`. A spec that takes the payload over the plan cap returns the too-large response, which states the spec's size.
    - A round on a known `plan_run_id` with a changed spec reviews every task again; with an unchanged
      plan and spec it makes no reviewer call.
 8. The tier rule shown to reviewers is one shared template block that includes the pattern-following
@@ -337,7 +359,8 @@ own session's passing review.
 9. With `anti_tangent_session_id` S1 stored for a task, `check-task-complete`:
    - allows the close on a passing S1 envelope, delivered as a `tool_result`, as a `user`
      task-notification, or as a `queued_command` task-notification;
-   - blocks when only a passing S2 envelope is in the window, and the message names S1;
+   - blocks when only a passing S2 envelope is in the window, and the message names S1, including for a
+     task with no other sign of being a protocol task;
    - blocks when S1's last verdict is `fail`, even with a later passing S2 envelope;
    - blocks when S1's envelope appears only in an ordinary user message.
 10. The stored id is read from the closing `TaskUpdate`, else from the latest earlier `TaskUpdate` or
@@ -346,13 +369,17 @@ own session's passing review.
 11. With no stored id, `check-task-complete` behaves as at `5932d0c`: every existing case in
     `guard-evals.json` passes unedited, and a passing envelope in a task-notification alone does not
     count.
-12. `check_task_complete_test.py` covers criteria 9–11 and CI runs it. The guard README's "The four
-    block conditions" and "Window scoping" describe the stored id and background reports.
+12. `check_task_complete_test.py` covers criteria 9–11 and CI runs it. The guard README lists five
+    block conditions, with no remaining text that counts four, and its "Window scoping" describes the
+    stored id and background reports.
 13. `controller.md` has a "Splitting a spec" section with the split rule, the plan file's shape,
     waves, the task list and the wave-failure rules, and its tier section has the pattern-following
-    case. `cycle.md`, `outcome.md` and `SKILL.md` agree with it.
-14. `authoring.md` defines `Depends on:`, `Tier:` and the Implementation outline.
-15. Every protocol part is under 16,000 bytes and `controller.md` is at most 14,400;
+    case. `core.md` §1, `cycle.md`, `outcome.md` and `SKILL.md` agree with it, and the dispatch text
+    commits by pathspec.
+14. `authoring.md` defines `Depends on:`, `Tier:` and the Implementation outline, and says `**Files:**`
+    lists only what the task writes.
+15. Every protocol part is under 16,000 bytes and `controller.md` is at most 14,400
+    until 0.34.0 is merged in;
     `plugin/anti-tangent-protocol/protocol/` is identical to `docs/protocol/`;
     `scripts/check-protocol-docs.sh` passes and fails when the "Splitting a spec" heading is missing
     or duplicated. `docs/team-setup/plan-review-args.md` holds the detail moved out of §5.6–§5.8.
