@@ -12,6 +12,8 @@ text lives here.
 
 **`partial: true`** envelope field: when the reviewer's output was truncated at its `max_tokens` cap but at least one complete finding could be recovered, the response carries `"partial": true` and the synthetic truncation finding is `severity: minor`. `omitempty` — absent in the common case. If no complete finding survives, the envelope falls back to the legacy `severity: major` truncation marker with no `partial` field.
 
+**Rulings and repeated findings.** A finding's id depends on its scope, category and criterion, not on its evidence. A `controller_rulings` entry on one `parallel_file_overlap`, for example, also waives every later overlap in that plan run, so re-read the evidence each round.
+
 Passing `validate_plan` calls are cached for 3 minutes when the rendered prompt, model, mode, and token budget are identical. Cache hits return `review_ms: 0` and prefix `next_action` with `[cached <=3m]`.
 
 ## 5.7 Using review-context features
@@ -53,7 +55,8 @@ complete, and a silently-shortened one would make that a lie. A fixed, non-confi
 `repo_root` (optional, absolute, same allowlist) enables the disk tier of `validate_plan`'s
 deterministic, reviewer-free Create/Modify consistency check. Its two tiers are independently
 gated, not combined by AND: the **order tier** (always runs) flags a `Modify:` target whose
-earliest `Create:` bullet anywhere in the plan belongs to a later task — decided from plan text
+earliest `Create:` bullet anywhere in the plan belongs to a later task, unless the modifying task
+depends, directly or transitively, on a task that creates it — decided from plan text
 alone, so an already-implemented worktree does NOT exempt a genuine ordering bug. The **disk
 tier** (needs `repo_root`) only reaches a `Modify:` target that no task creates at all, and
 flags it if it also doesn't exist on disk. Either tier emits the same plan-level
