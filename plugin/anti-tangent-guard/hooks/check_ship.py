@@ -177,25 +177,26 @@ def envelope_of(entry, block):
     return envelope if isinstance(envelope, dict) else None
 
 
+def from_human(record):
+    origin = record.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") == "human"
+
+
 def human_text(entry):
     """Return the text of a message the human submitted, or "" for any other
     record: model text, tool output, another agent's or session's message, a
     launch prompt and a compaction summary all land in the transcript too."""
     if entry.get("type") == "user":
-        origin = entry.get("origin")
-        if (isinstance(origin, dict) and origin.get("kind") == "human"
-                and entry.get("promptSource") in HUMAN_PROMPT_SOURCES
-                and not any(entry.get(flag) for flag in ("isMeta", "isCompactSummary", "isSidechain"))):
-            message = entry.get("message")
-            return text_of(message.get("content")) if isinstance(message, dict) else ""
+        machine_made = any(entry.get(flag) for flag in ("isMeta", "isCompactSummary", "isSidechain"))
+        if machine_made or not from_human(entry) or entry.get("promptSource") not in HUMAN_PROMPT_SOURCES:
+            return ""
+        message = entry.get("message")
+        return text_of(message.get("content")) if isinstance(message, dict) else ""
+    queued = entry.get("attachment")
+    if entry.get("type") != "attachment" or not isinstance(queued, dict) or not from_human(queued):
         return ""
-    attachment = entry.get("attachment")
-    if entry.get("type") == "attachment" and isinstance(attachment, dict):
-        origin = attachment.get("origin")
-        if (attachment.get("type") == "queued_command" and attachment.get("commandMode") == "prompt"
-                and isinstance(origin, dict) and origin.get("kind") == "human"):
-            return text_of(attachment.get("prompt"))
-    return ""
+    is_prompt = queued.get("type") == "queued_command" and queued.get("commandMode") == "prompt"
+    return text_of(queued.get("prompt")) if is_prompt else ""
 
 
 class Transcripts:
