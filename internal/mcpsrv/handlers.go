@@ -2700,7 +2700,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		// claims already moved to the checklist, so re-running the ladder on a
 		// cached entry would empty that checklist. See
 		// planCallContext for the three call orders and for the two
-		// divergences (no checkFileConsistency, no store) this path keeps on
+		// divergences (no server-side plan checks, no store) this path keeps on
 		// purpose.
 		cachedCall := planCallContext{
 			PlanRuns:           h.deps.PlanRuns,
@@ -2763,8 +2763,9 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 	// `prior` ensures those aren't dropped if the truncating chunk's bytes
 	// yield further recovery.
 	// Computed BEFORE the truncation handler so the truncation path can carry
-	// it too: this check needs no reviewer and cannot be truncated, so a
-	// truncated response must not drop a finding the server knows for certain.
+	// it too: this check and checkTaskGraph need no reviewer and cannot be
+	// truncated, so a truncated response must not drop a finding the server
+	// knows for certain.
 	fileConsistency := checkFileConsistency(tasks, repoRoot)
 	// herr, not retErr: retErr is this function's NAMED return, read by the
 	// deferred exit logger. Shadowing it here would still work (the return
@@ -2789,6 +2790,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		Clamp:              clamp,
 		ContextFiles:       contextSources(contextFiles),
 		FileConsistency:    fileConsistency,
+		TaskGraph:          checkTaskGraph(tasks),
 		Tasks:              tasks,
 		Rulings:            rulings,
 		VerifiedReferences: verifiedRefs,

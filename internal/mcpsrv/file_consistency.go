@@ -122,7 +122,8 @@ func diskTierFinding(repoRoot, p string, taskNum int) (line string, problematicP
 // Two tiers:
 //
 //   - Order tier (always): a Modify: target whose only Create: comes from a
-//     LATER task. Provable from the plan text alone.
+//     LATER task, unless the modifying task depends on a task that creates
+//     it. Provable from the plan text alone.
 //   - Disk tier (repoRoot != ""): a Modify: target that exists on neither
 //     disk nor any earlier task's Create: list.
 //
@@ -135,14 +136,16 @@ func checkFileConsistency(tasks []planparser.RawTask, repoRoot string) *verdict.
 		refs[i] = planparser.FileRefs(t.Body)
 	}
 
-	// createdAt[path] = the SLICE INDEX of the first task that creates it.
+	// createdAt[path] = the SLICE INDEXES of the tasks that create it, in
+	// file order.
 	//
 	// Ordering is decided on slice index, never on the plan's own "Task N:"
-	// number, because tasks execute in the order they appear in the file and
-	// nothing forces the headings to be 1..N in ascending order. Two real
-	// corpus plans restart numbering mid-file (1-5, then 1, 2, then 6, 7)
-	// for phases; a plan may also renumber descending or repeat a number
-	// after an edit. Comparing declared numbers there produces both failure
+	// number, because tasks execute in the order they appear in the file,
+	// except where a **Depends on:** header says otherwise, and nothing
+	// forces the headings to be 1..N in ascending order. Two real corpus
+	// plans restart numbering mid-file (1-5, then 1, 2, then 6, 7) for
+	// phases; a plan may also renumber descending or repeat a number after
+	// an edit. Comparing declared numbers there produces both failure
 	// directions: a bogus blocking finding on a correctly-ordered plan whose
 	// numbers restart, and a silent miss on a genuinely out-of-order plan
 	// whose numbers happen to descend.
@@ -150,14 +153,13 @@ func checkFileConsistency(tasks []planparser.RawTask, repoRoot string) *verdict.
 	// taskNumber is still what NAMES the tasks in the message — a finding
 	// must name the task the plan's author would recognize (see its doc
 	// comment). Comparison and naming are deliberately separate concerns.
-	createdAt := map[string]int{}
+	createdAt := map[string][]int{}
 	for i, r := range refs {
 		for _, p := range r.Create {
-			if _, seen := createdAt[p]; !seen {
-				createdAt[p] = i
-			}
+			createdAt[p] = append(createdAt[p], i)
 		}
 	}
+	graph := newTaskGraph(tasks)
 
 	var lines []string
 	// Stat failures are COUNTED here and reported in a single Warn after the
@@ -173,11 +175,11 @@ func checkFileConsistency(tasks []planparser.RawTask, repoRoot string) *verdict.
 	for i, r := range refs {
 		taskNum := taskNumber(tasks, i)
 		for _, p := range r.Modify {
-			if createdIdx, ok := createdAt[p]; ok {
-				if createdIdx > i {
+			if creators := createdAt[p]; len(creators) > 0 {
+				if creators[0] > i && !graph.dependsOnAny(i, creators) {
 					lines = append(lines, fmt.Sprintf(
 						"Task %d modifies `%s`, which is not created until Task %d",
-						taskNum, p, taskNumber(tasks, createdIdx)))
+						taskNum, p, taskNumber(tasks, creators[0])))
 				}
 				continue
 			}
