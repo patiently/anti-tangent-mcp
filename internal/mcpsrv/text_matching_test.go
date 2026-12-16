@@ -198,6 +198,17 @@ func TestTextMatching_OpenSet(t *testing.T) {
 	require.True(t, truncated.Partial)
 	requireOpen(t, truncated, both...)
 
+	// Output that never parses, the retry included, fails the call and changes
+	// nothing, although the call carried a diff.
+	calls := rv.Calls
+	rv.resp = providers.Response{RawJSON: []byte("not json"), Model: "m"}
+	_, _, err = h.ValidateCompletion(context.Background(), nil, diffArgs(sid))
+	require.Error(t, err)
+	assert.Equal(t, calls+2, rv.Calls, "one review and one retry")
+	open, _, ok := h.deps.Sessions.TextMatches(sid)
+	require.True(t, ok)
+	assert.Equal(t, both, open)
+
 	// A complete review of a diff is the one call that closes an id.
 	requireOpen(t, completeWith(t, h, rv, diffArgs(sid), raise(b)), idB)
 	done := completeWith(t, h, rv, diffArgs(sid), passResp("m"))

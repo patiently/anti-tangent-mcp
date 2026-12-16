@@ -515,6 +515,8 @@ never sees it and keeps listing the id.
   alias (a git or shell one, or `gh pr new`), another tool, another terminal or another session.
 - It does not see a finding recorded in another top-level session, including this one's own
   before `/clear`.
+- It does not read a review result that Claude Code stored as a pointer to a file when the record
+  has no `toolUseResult` holding the full text.
 - A `validate_completion` whose diff leaves the matcher's file out closes the finding.
 - When a task is dispatched again, the old session's findings stop counting as soon as the new
   session exists, so nothing blocks until the new one is reviewed.
