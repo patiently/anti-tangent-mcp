@@ -91,7 +91,11 @@ gate becomes visible from the controller's own transcript). It blocks
    reads the review and the overrides from the main and subagent transcripts
    with the ship gate's own code (see "Ship gate" below), and traces one
    `override | <id> <reason>` line per id. When the review is not in those
-   transcripts, the `fail` stands.
+   transcripts, or the session's latest `validate_completion` result has no
+   `human_override_required` list (the server answers so once the session has
+   expired), the `fail` stands. A task that was reopened needs a new
+   `validate_completion` call before the re-close, as any reopened task does;
+   its `fail` is then let through.
 3. **The evidence that call submitted adds comment lines carrying change
    history.** A scan of added lines — from the submitted diff, or from git
    for a completion that submits `final_files` — detects comments matching a

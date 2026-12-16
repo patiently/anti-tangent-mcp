@@ -7,9 +7,11 @@ hook on `TaskUpdate`: whenever a protocol task's status flips to `completed`, th
 scans the transcript window for that task for a pass signal — either a
 direct `mcp__anti-tangent__validate_completion` call, or a pasted
 `summary_block` tagged `tool: validate_completion`. **This is why
-implementers must paste the block verbatim (§4.2 step 3 of [`implementer.md`](../protocol/implementer.md)): a controller-side
-hook cannot see inside a subagent's own session, so the pasted block is the
-only trace it has that the gate ran.**
+implementers must paste the block verbatim (§4.2 step 3 of [`implementer.md`](../protocol/implementer.md)): when
+the gate ran in a subagent's own session, the pasted block is the only proof
+the gate ran that the hook accepts.** On `verdict: fail` the hook also reads
+the subagents' transcripts, beside the main one, for that review and the
+human's overrides of its findings.
 
 `PostToolUse` fires after the status change has already landed, so the hook
 cannot prevent the close — this is post-close detection plus a mandated
@@ -23,7 +25,9 @@ lines against a small pattern set; see the `anti-tangent-guard` README's
 name the same recovery: reopen with `status=in_progress`, address the
 findings — or remove/rewrite the flagged comment — re-run
 `validate_completion`, then re-close. A `verdict: fail` whose only critical or
-major findings are `text_matching` ones the human overrode is let through.
+major findings are `text_matching` ones the human overrode is let through; if
+the task was reopened, `validate_completion` has to run again before the
+re-close, and its `fail` is then accepted.
 
 That scan is narrower than the comment policy it enforces (§4.4 of
 [`implementer.md`](../protocol/implementer.md)): a small fixed pattern set covering full-line, trailing,

@@ -47,7 +47,7 @@ OVERRIDE_PHRASE = "allow text-matching"
 # A line is parsed only when it can matter: an anti-tangent call, one of its
 # results, or an override. A main transcript can be tens of megabytes, most of
 # it other tools' output.
-WATCHED = (TOOL_PREFIX, OPEN_KEY, "validate_task_spec", OVERRIDE_PHRASE)
+WATCHED = (TOOL_PREFIX, OPEN_KEY, "validate_task_spec", "validate_completion", OVERRIDE_PHRASE)
 
 OPERATORS = ";&|()\n"
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
@@ -214,6 +214,10 @@ class Transcripts:
 
     def __init__(self):
         self.reviews = []
+        # (time, session) of each validate_completion result with no list of
+        # open ids, which is how the server answers for a session it has lost.
+        # Such a result closes no id, so only the task close reads these.
+        self.unlisted_completions = []
         self.specs = []
         self.overrides = []
 
@@ -273,6 +277,8 @@ class Transcripts:
         elif call["name"] in REVIEW_TOOLS and isinstance(envelope.get(OPEN_KEY), list):
             ids = {base_id(value) for value in envelope[OPEN_KEY]} - {""}
             self.reviews.append(Review(at or EARLIEST, call["name"], session, ids, as_list(envelope.get("findings"))))
+        elif call["name"] == COMPLETION_TOOL:
+            self.unlisted_completions.append((at or EARLIEST, session))
 
     def superseded(self, session):
         """Report whether a later task of the same title replaced session."""
@@ -302,12 +308,15 @@ class Transcripts:
     def completion_overrides(self, session):
         """Return the override of each id open in session when overrides cover
         everything its last validate_completion blocks on, and {} when another
-        critical or major finding, or an id without an override, remains."""
+        critical or major finding, or an id without an override, remains, or
+        when that last result does not say which ids are open."""
         own = sorted((review for review in self.reviews if review.session == session), key=lambda r: r.at)
         completions = [review for review in own if review.tool == COMPLETION_TOOL]
         if not completions or any(
                 isinstance(item, dict) and item.get("severity") in ("critical", "major")
                 and item.get("category") != "text_matching" for item in completions[-1].findings):
+            return {}
+        if any(lost == session and at >= completions[-1].at for at, lost in self.unlisted_completions):
             return {}
         overrides = {finding: self.override_for(finding) for finding in sorted(own[-1].ids)}
         return overrides if all(overrides.values()) else {}

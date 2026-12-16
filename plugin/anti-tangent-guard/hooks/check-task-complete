@@ -818,7 +818,10 @@ if [[ "$COMPLETION_GUARD" != "0" && "$VERDICT" == "fail" ]]; then
         echo "EXCEPTION: if only text_matching findings are critical or major, the"
         echo "human may override them with the line \`allow text-matching <id>: <reason>\`,"
         echo "submitted in the main session. Show them the findings and wait; never"
-        echo "write that line yourself. Once each open id has one, re-close."
+        echo "write that line yourself. Once each open id has one, re-close. If you"
+        echo "reopened the task, call mcp__anti-tangent__validate_completion again"
+        echo "first: only a call made after the reopen counts, and its fail is then"
+        echo "accepted."
         echo
         echo "(Disable: ANTI_TANGENT_COMPLETION_GUARD=0. Trace: $TRACE_LOG)"
     } >&2

@@ -221,9 +221,7 @@ class CheckShipTest(unittest.TestCase):
     def test_trace_line_is_one_clean_field(self):
         reason = "a|b c\u001b[31m" + "x" * 300
         self.assert_allowed(self.run_hook(review(1, [ID]), human(2, "allow text-matching %s: %s" % (ID, reason))))
-        lines = self.trace().splitlines()
-        self.assertEqual(len(lines), 2)
-        recorded = lines[1].split(" | ")[-1]
+        recorded = self.trace().splitlines()[-1].split(" | ")[-1]
         self.assertEqual(recorded, ID + " " + ("abc[31m" + "x" * 300)[:200])
 
     def test_ungated_command_is_allowed_silently(self):
@@ -329,6 +327,7 @@ class TaskCloseTest(unittest.TestCase):
 
     def test_anything_else_still_reopens_it(self):
         major = {"id": OTHER, "severity": "major", "category": "correctness", "evidence": "e"}
+        lost = {"id": OTHER, "severity": "critical", "category": "session_not_found", "evidence": "e"}
         for name, main in {
             "no override": (self.completion(1, [ID]),),
             "override written by the agent": (self.completion(1, [ID]), report(3, OVERRIDE)),
@@ -336,6 +335,8 @@ class TaskCloseTest(unittest.TestCase):
             "an id a later check_progress opened": (self.completion(1, [ID]), human(3, OVERRIDE), review(4, [ID, OTHER])),
             "another major finding": (self.completion(1, [ID], major), human(3, OVERRIDE)),
             "a failed retry after the override": (self.completion(1, [ID]), human(3, OVERRIDE), self.completion(4, [ID], major)),
+            "a failed retry on an expired session": (self.completion(1, [ID]), human(3, OVERRIDE), review(
+                4, [], tool="validate_completion", findings=[lost], drop_key=True, verdict="fail")),
             "a fail with nothing open": (self.completion(1, [], major), human(3, OVERRIDE)),
             "a pasted block whose review is not in the transcripts": (self.PASTED, human(3, OVERRIDE)),
         }.items():

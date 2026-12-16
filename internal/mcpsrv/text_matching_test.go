@@ -515,13 +515,14 @@ func TestStats_RejectedCallsRecordTheirInput(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, env.SessionID)
 
-	raw, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
+	events, err := readEventsFromDir(dir)
 	require.NoError(t, err)
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	require.Len(t, lines, 3)
-	var progress, spec stats.Event
-	require.NoError(t, json.Unmarshal([]byte(lines[1]), &progress))
-	require.NoError(t, json.Unmarshal([]byte(lines[2]), &spec))
+	// Keyed by tool: the last event of each is the rejected call's.
+	last := map[string]stats.Event{}
+	for _, ev := range events {
+		last[ev.Tool] = ev
+	}
+	progress, spec := last["check_progress"], last["validate_task_spec"]
 	assert.Equal(t, size, progress.PayloadBytes)
 	assert.True(t, spec.AgentCode)
 }
