@@ -68,6 +68,8 @@ findings: the earlier round reviewed this plan and did not raise them.
 **Boundary breaches.** A breach of the boundary rules inside one task is reported by the per-task calls. Report one here only when it shows across tasks — one task writes outbound text that a later task's code then matches on, say — as a plan-level finding at `severity: major`.
 
 {{end -}}
+{{if .SpecText -}}
+{{template "plan_spec_section" .}}{{end -}}
 {{ if eq .Mode "quick" -}}
 **Quick mode.** Surface only the most-severe findings — at most 3 plan-level findings. Omit minor nits and stylistic suggestions. Prefer fewer high-quality findings over many low-value ones.
 
