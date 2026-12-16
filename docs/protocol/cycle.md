@@ -11,23 +11,25 @@ arrives in `validate_task_spec`'s `implementation_guidance`.
 | # | Stage | Owner | Exit gate |
 |---|---|---|---|
 | 1 | Brainstorm, or Investigate (§7.5) for a reported error | human + controller | Spec approved and committed. Last section is the brief: Goal, ACs, Non-goals, Context, Files, exact verify commands, and the scope/test clause "tests only where an acceptance criterion needs one; scratch verification outside the repository". No implementation steps or code. A bug-fix brief states the symptom, the cause with evidence, and an AC "a test reproduces the bug and fails before the fix" when the bug reproduces; else the candidate causes with what ruled others out, and an AC for instrumentation that captures the failure. |
-| 2 | Brief check | controller | Split on independence, not size: one goal, one reviewable PR, no AC waiting on an unmade decision; else sequential briefs, each its own 3–5. Grep the names the brief cites. |
-| 3 | Dispatch | controller | One implementer in a fresh context: spec path, Goal and ACs verbatim, §4.2 clause. Model per §7.3. The controller writes no project code. |
+| 2 | Brief check | controller | Separate briefs split on independence, not size: one goal, one reviewable PR, no AC waiting on an unmade decision; else sequential briefs, each its own 3–5. Whether to split a spec into parallel tasks in one plan (separable parts, and worth the cost) is decided by `controller.md` "Splitting a spec". Grep the names the brief cites. |
+| 3 | Dispatch | controller | One implementer in a fresh context (or, for a split spec, one per task in waves: [`controller.md`](controller.md) "Splitting a spec"): spec path, Goal and ACs verbatim, §4.2 clause. Model per §7.3. The controller writes no project code. |
 | 4 | Implement | implementer | `validate_task_spec` → work per `implementation_guidance` → `validate_completion`. `check_progress` on long tasks or when the guard asks. |
 | 5 | Accept | controller | Envelope checks (present, `tool: validate_completion`, verdict, no self-written `ruling:`/`waived:`); read the `tests:` line against the ACs; verify output is pasted. Re-run the verify commands only when output is missing, the run was unattended, or the task is high-risk. A stop report is answered, not accepted: for a stuck report apply the §7.3 escalation test and redispatch in a fresh context with the report verbatim as Context and the tree state stated; for an outside-Files cause amend Files or cut a preceding brief. A second stuck report on the same brief goes to the human. |
 | 6 | Review | controller + review tooling | Tiered by risk: small low-risk diffs get one fresh-context review pass; others a full multi-reviewer round. Each fix is made by a subagent with its own anti-tangent session (the findings it fixes as ACs). Fix rounds skip style and add no tests for cases that cannot happen. |
-| 7 | Outcome | controller | `record_review_outcome` with `session_id` for a task run without `validate_plan`, else `plan_run_id` (a session of a plan run is rejected): `source: review_now` for a human-adjudicated review, `finishup` for an automated fix-to-convergence run, filed against the implementer's session (see [`outcome.md`](outcome.md#510-recording-the-review-outcome)). PR-body line `anti-tangent-session: <id>`. |
+| 7 | Outcome | controller | `record_review_outcome` with `session_id` for a task run without `validate_plan`, else `plan_run_id` (a session of a plan run is rejected): `source: review_now` for a human-adjudicated review, `finishup` for an automated fix-to-convergence run, filed against the implementer's session (see [`outcome.md`](outcome.md#510-recording-the-review-outcome)). PR-body line `anti-tangent-session: <id>`; a split spec's run uses `plan_run_id` and the `anti-tangent-plan-run:` line instead. |
 | 8 | Finish | human | Merge. |
 
 **Small controller edits** (CHANGELOG, VERSION, a merge conflict, a review nit) go through a subagent
 dispatched with a lightweight heading, which the edit gate exempts; the controller does not open a
 session of its own to unlock edits.
 
-`validate_plan` stays for hosts that run multi-task plans: use it when several briefs must land together.
+`validate_plan` is for multi-task plans: use it for a split spec ("Splitting a spec"), or when several
+briefs must land together.
 
 ### 7.2 Parallelism
 
-Default: one implementer per spec; never parallel writers on one spec. Fan out writers only when all
+Default: one implementer per spec. A split spec has parallel writers in one worktree, on disjoint
+Files, in waves ("Splitting a spec"). Fan out separate briefs only when all
 hold: briefs from stage 2 have disjoint file sets and no shared new interface (land a shared interface
 first, sequentially); each brief's verify commands pass in isolation; each runs in its own worktree and
 PR; the human has review capacity for them (cap 2–3). Read-only fan-out (exploration, search,

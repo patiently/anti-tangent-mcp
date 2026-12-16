@@ -112,13 +112,13 @@ func (h *handlers) resolveModelAndRender(
 // Two divergences on the cache-hit path are DELIBERATE, not omissions, and
 // must not be "fixed" into parity:
 //
-//   - it never runs checkFileConsistency, so FileConsistency is nil there
-//     (design §3.9). store() caches only a `pass` result (plan_cache.go),
+//   - it never runs checkFileConsistency or checkTaskGraph, so
+//     FileConsistency and TaskGraph are nil there (design §3.9). store() caches only a `pass` result (plan_cache.go),
 //     and repo_root — the argument that gates the disk tier — is part of the
-//     cache key, so a hit reproduces a run in which the check found nothing
-//     a ruling did not waive: rulings are part of the cache key too, so a
-//     cached pass can still carry a task_order_contradiction a controller
-//     ruling waived.
+//     cache key, so a hit reproduces a run in which the checks found
+//     nothing a ruling did not waive: rulings are part of the cache key too,
+//     so a cached pass can still carry a task_order_contradiction a
+//     controller ruling waived.
 //   - it never calls store(), because the entry it is reading is the entry
 //     it would write.
 type planCallContext struct {
@@ -176,6 +176,10 @@ type planCallContext struct {
 	// lose a finding the server already knows for certain. Nil on the
 	// cache-hit path by design — see the type comment.
 	FileConsistency *verdict.Finding
+	// TaskGraph are checkTaskGraph's findings on the plan's **Depends on:**
+	// and **Tier:** headers, carried for the same reason as FileConsistency
+	// and nil on the cache-hit path like it.
+	TaskGraph []verdict.Finding
 	// Tasks is the parsed plan. applyPreLadder re-attaches normative test
 	// bodies from it (populateNormativeTestBodies), and applyPreLadder's
 	// waivers and finish's display IDs both key task findings on its headings
@@ -235,14 +239,15 @@ func (c planCallContext) applyPreLadder(pr *verdict.PlanResult) {
 	// claim a verified reference suppresses; before the ladder's rollup
 	// collects what remains into the checklist.
 	suppressPlanVerifiedReferences(pr, c.VerifiedReferences)
-	// The file-consistency finding joins before the waiver, so a ruling reaches
-	// it: it is the plan-level finding a controller can most often prove wrong
+	// The server's own plan findings join before the waiver, so a ruling
+	// reaches them: file consistency is the plan-level finding a controller can most often prove wrong
 	// by listing a directory, and an unwaivable major would hold the verdict
 	// down every round. The clamp joins after: it reports this call's token
 	// budget, not the plan, so there is nothing to rule on.
 	if c.FileConsistency != nil {
 		pr.PlanFindings = append(pr.PlanFindings, *c.FileConsistency)
 	}
+	pr.PlanFindings = append(pr.PlanFindings, c.TaskGraph...)
 	waivePlanFindings(pr, c.Rulings, c.Tasks)
 	*pr = prependPlanClamp(*pr, c.Clamp)
 }

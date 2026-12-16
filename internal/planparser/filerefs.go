@@ -357,9 +357,22 @@ func canonRefPath(p string) string {
 // captures what follows the label.
 var listedBulletRe = regexp.MustCompile("^\\s*[-*]\\s+[^:`]+:\\s*(.+)$")
 
+// listedBulletValue is what follows the label of a labelled bullet, or "" for
+// a bullet with no label or a **Depends on** / **Tier** header.
+func listedBulletValue(line string) string {
+	if dispatchHeaderRe.MatchString(line) {
+		return ""
+	}
+	if m := listedBulletRe.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // ListedPaths returns every path a task body's **Files:** section lists,
 // whatever the bullet's label, each once and in order of first appearance. A
-// bullet with no `label:` before its paths contributes nothing.
+// bullet with no `label:` before its paths contributes nothing, and neither
+// does a bulleted **Depends on** or **Tier** header, which is not a file.
 // The section's bounds are FileRefs': it starts at the heading and stops at
 // the first line that is neither a bullet nor blank.
 func ListedPaths(body string) []string {
@@ -378,11 +391,7 @@ func ListedPaths(body string) []string {
 		if !strings.HasPrefix(trimmed, "- ") && !strings.HasPrefix(trimmed, "* ") {
 			break
 		}
-		m := listedBulletRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		for _, p := range refPaths(m[1]) {
+		for _, p := range refPaths(listedBulletValue(line)) {
 			if !seen[p] {
 				seen[p] = true
 				out = append(out, p)

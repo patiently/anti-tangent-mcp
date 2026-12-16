@@ -96,9 +96,9 @@ Return `evidence_plan` with one entry per acceptance criterion above, in order, 
 
 ### Implementer tier
 
-The implementer was dispatched on the `cheap` tier, a cheaper model than frontier. The controller's rule: `cheap` is for a review or CodeRabbit fix round on an open pull request, with at most 4 acceptance criteria, that does not meet the COMPLEX bar; `frontier` is for everything else. The COMPLEX bar is a named failure mode reaching a real user plus reasoning a cheaper model is weaker at: concurrency, wall-clock timing, a security boundary. `standard` sits between them.
+The implementer was dispatched on the `cheap` tier, a cheaper model than frontier. The controller's rule: `cheap` is for a review or CodeRabbit fix round on an open pull request, with at most 4 acceptance criteria. A plan task whose work follows an existing pattern in the repository, named in its `Context:`, may be `cheap` when it has at most 4 acceptance criteria, and is `standard` otherwise. Neither applies to work that meets the COMPLEX bar. `frontier` is for everything else. The COMPLEX bar is a named failure mode reaching a real user plus reasoning a cheaper model is weaker at: concurrency, wall-clock timing, a security boundary. `standard` sits between `cheap` and `frontier`.
 
-When this spec needs a higher tier than `cheap` — it meets the COMPLEX bar, or is not a fix round, or has more than 4 acceptance criteria, or its work needs reasoning this tier is weaker at — emit one finding with `severity: major`, `category: other`, `criterion: tier_underprovisioned`, `evidence` saying which part of the spec needs it, and `suggestion` naming the tier it needs (`standard` or `frontier`). Do not emit it for a spec this tier can implement.
+When this spec needs a higher tier than `cheap` — it meets the COMPLEX bar, or has more than 4 acceptance criteria, or is neither a fix round nor work that follows a pattern its Context names, or its work needs reasoning this tier is weaker at — emit one finding with `severity: major`, `category: other`, `criterion: tier_underprovisioned`, `evidence` saying which part of the spec needs it, and `suggestion` naming the tier it needs (`standard` or `frontier`). Do not emit it for a spec this tier can implement.
 
 ### Undeclared agent code
 

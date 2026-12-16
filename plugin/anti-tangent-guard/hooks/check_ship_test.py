@@ -386,7 +386,7 @@ class TaskCloseTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def close(self, *main, subagent=()):
+    def close(self, *main, subagent=(), stored=None):
         path = os.path.join(self.tmp.name, "main.jsonl")
         begin = self.update(0, "in_progress")
         folder = os.path.join(self.tmp.name, "main", "subagents")
@@ -396,7 +396,8 @@ class TaskCloseTest(unittest.TestCase):
                 fh.write("".join(json.dumps(e) + "\n" for group in groups for e in group))
         self.log = os.path.join(self.tmp.name, "guard.log")
         payload = {"hook_event_name": "PostToolUse", "tool_name": "TaskUpdate", "session_id": "main", "transcript_path": path,
-                   "tool_input": {"taskId": "1", "status": "completed"}}
+                   "tool_input": {"taskId": "1", "status": "completed",
+                                  **({"metadata": {"anti_tangent_session_id": stored}} if stored else {})}}
         return subprocess.run([os.path.join(HOOKS, "check-task-complete")], input=json.dumps(payload), capture_output=True,
                               text=True, check=False, env=hook_env(self.log))
 
@@ -426,6 +427,26 @@ class TaskCloseTest(unittest.TestCase):
                 self.assertEqual((got.returncode, got.stderr), (0, ""))
                 with open(self.log, encoding="utf-8") as fh:
                     self.assertIn("override | %s SMS opt-out is a carrier rule\n" % ID, fh.read())
+
+    def test_a_stored_session_id_takes_only_its_own_sessions_override(self):
+        own = self.completion(1, [ID])
+        another = review(2, [OTHER], session="s2", tool="validate_completion", verdict="fail")
+        override, anothers_override = human(3, OVERRIDE), human(3, OVERRIDE.replace(ID, OTHER))
+        background = [{"type": "user", "timestamp": at(2), "origin": {"kind": "task-notification"}, "message": {
+            "role": "user", "content": "<task-notification>\n<result>%s</result>\n</task-notification>" % self.BLOCK}}]
+        for name, code, stored, main, subagent in (
+            ("overridden, with another session failing later", 0, "s1", (own, another, override), []),
+            ("no override", 2, "s1", (own,), []),
+            ("only the other session's override", 2, "s1", (own, another, anothers_override), []),
+            ("that override does cover the other session", 0, "s2", (own, another, anothers_override), []),
+            ("background report, overridden", 0, "s1", (background, override), [own]),
+            ("background report, no override", 2, "s1", (background,), [own]),
+            ("background report without the subagent's transcript", 2, "s1", (background, override), []),
+        ):
+            with self.subTest(name):
+                got = self.close(*main, subagent=subagent, stored=stored)
+                self.assertEqual(got.returncode, code, got.stderr)
+                self.assertEqual("TASK CLOSED ON A FAILED" in got.stderr, code == 2)
 
     def test_an_overlapping_review_does_not_close_an_id_without_an_override(self):
         opened = review(3, [OTHER], called=2)

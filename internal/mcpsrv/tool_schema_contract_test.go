@@ -227,6 +227,7 @@ func TestToolInputSchemas_StatedLimitsMatchConstants(t *testing.T) {
 		"validate_plan.plan_text":                                   planPayload,
 		"validate_plan.plan_path":                                   append([]string{"ANTI_TANGENT_PLAN_ROOTS"}, planPayload...),
 		"validate_plan.project_knowledge":                           planPayload,
+		"validate_plan.spec_path":                                   append([]string{"ANTI_TANGENT_PLAN_ROOTS"}, planPayload...),
 		"validate_completion.codescene":                             {"analyze_change_set", "pre_commit_code_health_safeguard"},
 		"validate_completion.finding_responses":                     {n(maxFindingResponseEntries), n(maxFindingResponseChars)},
 		"validate_completion.finding_responses[].response":          {n(maxFindingResponseChars)},

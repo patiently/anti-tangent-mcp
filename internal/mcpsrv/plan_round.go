@@ -64,6 +64,10 @@ type planInputs struct {
 	// change to either reviews every task again.
 	PlanKind      string
 	BoundaryRules []string
+	// SpecPath and SpecText are the spec the plan implements, "" without one.
+	// The text is keyed whole, so an edited spec at the same path counts.
+	SpecPath string
+	SpecText string
 }
 
 // hashFields hashes fields as the bytes they are, each behind its length, so
@@ -100,6 +104,9 @@ func (in planInputs) key() string {
 	if in.PlanKind != "" || len(in.BoundaryRules) > 0 {
 		fields = append(fields, "agent-network", in.PlanKind, strconv.Itoa(len(in.BoundaryRules)))
 		fields = append(fields, in.BoundaryRules...)
+	}
+	if in.SpecText != "" {
+		fields = append(fields, "spec", in.SpecPath, in.SpecText)
 	}
 	return hashFields(fields...)
 }
@@ -268,6 +275,8 @@ func renderPlanRound(in renderPlanReviewInputs, round planRound) (renderedPlanRe
 			PriorPlanFindings:            round.priorPlanFindings(),
 			PlanKind:                     in.PlanKind,
 			BoundaryRules:                in.BoundaryRules,
+			SpecPath:                     in.SpecPath,
+			SpecText:                     in.SpecText,
 		})
 		if err != nil {
 			return renderedPlanReview{}, fmt.Errorf("render plan_findings_only: %w", err)
@@ -287,6 +296,7 @@ func renderPlanRound(in renderPlanReviewInputs, round planRound) (renderedPlanRe
 			ControllerVerifiedReferences: in.ControllerVerifiedReferences,
 			PlanKind:                     in.PlanKind,
 			BoundaryRules:                in.BoundaryRules,
+			TierTasks:                    tierTasks(chunkTasks),
 		})
 		if err != nil {
 			return renderedPlanReview{}, fmt.Errorf("render plan_tasks_chunk: %w", err)
@@ -444,8 +454,8 @@ func truncatedRoundResult(partial verdict.PlanResult, round planRound) (verdict.
 // output it was built from. The stored next_action was written for that
 // output as the reviewer saw it, so it stays only while everything the server
 // applies to that output — this round's rulings and verified references, and
-// the file-consistency check — leaves the outcome as the reviewer's output
-// alone gives it. Once they change the verdict, which findings remain or the
+// the file-consistency and task-graph checks — leaves the outcome as the
+// reviewer's output alone gives it. Once they change the verdict, which findings remain or the
 // checklist, the stored sentence may tell the controller to fix what the
 // round just waived, or to dispatch a plan the server now holds back, and the
 // server's own sentence replaces it. A next_action the ladder wrote for this
@@ -456,7 +466,8 @@ func (c planCallContext) carriedNextAction(pr, raw verdict.PlanResult) string {
 		return pr.NextAction
 	}
 	unruled := c
-	unruled.Rulings, unruled.VerifiedReferences, unruled.FileConsistency = nil, nil, nil
+	unruled.Rulings, unruled.VerifiedReferences = nil, nil
+	unruled.FileConsistency, unruled.TaskGraph = nil, nil
 	base := clonePlanResult(raw)
 	unruled.applyPreLadder(&base)
 	finalizePlanVerdict(&base, c.Tasks)
@@ -466,7 +477,7 @@ func (c planCallContext) carriedNextAction(pr, raw verdict.PlanResult) string {
 	if pr.PlanVerdict == verdict.VerdictPass {
 		return planPassesNextAction
 	}
-	return "This round made no reviewer call: its rulings, verified references or file checks changed the outcome " +
+	return "This round made no reviewer call: its rulings, verified references or the server's own checks changed the outcome " +
 		"of the earlier review. Fix each finding above or rule on it, then call validate_plan again with the same plan_run_id."
 }
 

@@ -1369,8 +1369,9 @@ type ValidatePlanArgs struct {
 	ContextPaths                 []string              `json:"context_paths,omitempty" jsonschema:"Absolute paths to source files the plan makes claims about, at most 50. Each file is sent in full to the reviewer vendor on every reviewer call of the round, so attach only files the plan touches and never secrets. With ANTI_TANGENT_PLAN_ROOTS set they must be under those roots. A file the secret gate refuses (ANTI_TANGENT_SECRET_GATE) fails the call."`
 	RepoRoot                     string                `json:"repo_root,omitempty" jsonschema:"Absolute path to the repository root; enables the disk tier of the Create/Modify consistency check. With ANTI_TANGENT_PLAN_ROOTS set it must be under those roots."`
 	ControllerRulings            []ControllerRulingArg `json:"controller_rulings,omitempty" jsonschema:"Rulings you made on findings from earlier rounds, resent every round. Each waives every finding with the same id, ignoring any -n suffix; only an id's shape is checked. At most 50 entries of at most 2000 characters each."`
-	PlanRunID                    string                `json:"plan_run_id,omitempty" jsonschema:"The plan_run_id an earlier validate_plan round on this plan returned. The round then keeps that id, sends the reviewer only the tasks whose text changed, carries the other tasks' results forward, and re-runs the plan-level pass only when the plan text changed. A round in which nothing changed makes no reviewer call. An unknown or expired id does not fail the call: the whole plan is reviewed under a new run, unless the pass cache holds an identical passing result from the last three minutes, and a finding says so. Leave it out to review the whole plan, unless the pass cache holds an identical passing result from the last three minutes."`
+	PlanRunID                    string                `json:"plan_run_id,omitempty" jsonschema:"The plan_run_id an earlier validate_plan round on this plan returned. The round then keeps that id. When no other input of the round changed, it sends the reviewer only the tasks whose text changed, carries the other tasks' results forward, and re-runs the plan-level pass only when the plan text changed. When another input changed, such as the spec, project knowledge, mode, model or attached files, every task is reviewed again. A round in which nothing changed makes no reviewer call, except for a task the earlier round stored no result for. An unknown or expired id does not fail the call: the whole plan is reviewed under a new run, unless the pass cache holds an identical passing result from the last three minutes, and a finding says so. Leave it out to review the whole plan, unless the pass cache holds an identical passing result from the last three minutes."`
 	ControllerVerifiedReferences []string              `json:"controller_verified_references,omitempty" jsonschema:"Paths, symbols, line anchors or commands you already verified; a matching unverifiable_codebase_claim finding is suppressed by substring match before the rolled-up checklist is built. At most 200 entries of at most 500 characters each."`
+	SpecPath                     string                `json:"spec_path,omitempty" jsonschema:"Absolute path to the spec the plan implements, which the server reads. With ANTI_TANGENT_PLAN_ROOTS set it must be under those roots. The single-call and plan-level prompts carry its text and ask for a criterion no task owns; the per-task chunk prompts do not. Its bytes count toward the plan payload cap, ANTI_TANGENT_PLAN_MAX_PAYLOAD_BYTES, default 1048576 bytes. A changed spec reviews every task again on a round that names plan_run_id. A relative, unreadable, out-of-roots or empty file, or one the secret gate refuses (ANTI_TANGENT_SECRET_GATE), fails the call."`
 	BoundaryRules                []string              `json:"boundary_rules,omitempty" jsonschema:"Your project's rules for what code may do with reply and user text, such as no regex over a reply. The reviewer reports a task that requires what a rule forbids as boundary_violation, major. Stored on the plan run, so a per-task call attached to it that sends none uses these. At most 20 entries of at most 1000 characters each."`
 }
 
@@ -1388,6 +1389,8 @@ func validatePlanTool() *mcp.Tool {
 			"Attach only files the plan actually touches — this is by far the most expensive input the tool takes. " +
 			"Every attached byte is sent VERBATIM to the configured reviewer vendor's API (a third party), in full, on every reviewer call of the round; " +
 			"do not attach secrets, credentials, or files the repo would not otherwise send off-host. " +
+			"Optionally pass spec_path: the ABSOLUTE path to the spec the plan implements. " +
+			"The server reads it and the reviewer reports a spec criterion that no task owns. " +
 			"ANTI_TANGENT_PLAN_ROOTS bounds which directories the server will read on your behalf. " +
 			"Optionally pass repo_root (absolute) to enable the disk tier of the Create/Modify consistency check. " +
 			"After editing the plan, call again with plan_run_id set to the id the previous round returned: " +
@@ -2469,6 +2472,8 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 	var planSrc fileSource
 	var contextFiles []contextFile
 	var contextBytes int
+	var specSrc fileSource
+	var specText string
 	var repoRoot string
 	// repoRootUnusable is the reason repo_root could not be resolved, empty
 	// when it was usable or was never supplied. See the resolution block
@@ -2494,6 +2499,10 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		if planBytesLogged == 0 && planSrc.Bytes > 0 {
 			planBytesLogged = planSrc.Bytes
 		}
+		specBytesLogged := len(specText)
+		if specBytesLogged == 0 {
+			specBytesLogged = specSrc.Bytes
+		}
 		if retErr != nil && logOutcome == "success" {
 			logOutcome = "error"
 		}
@@ -2504,6 +2513,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 			slog.String("outcome", logOutcome),
 			slog.Int("plan_bytes", planBytesLogged),
 			slog.Int("project_knowledge_bytes", pkBytes),
+			slog.Int("spec_bytes", specBytesLogged),
 			slog.Int("context_files", len(contextFiles)),
 			slog.Int("context_bytes", contextBytes),
 			slog.Any("context_paths", contextFilePaths(contextFiles)),
@@ -2576,6 +2586,20 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		}
 	}
 
+	if args.SpecPath != "" {
+		var serr error
+		specText, specSrc, serr = h.resolveSpec(args.SpecPath)
+		if serr != nil {
+			logOutcome = "spec_path_error"
+			return nil, verdict.PlanResult{}, serr
+		}
+	}
+	// A spec over the cap comes back with its size and no text.
+	specBytes := len(specText)
+	if specBytes == 0 {
+		specBytes = specSrc.Bytes
+	}
+
 	// repo_root resolves BEFORE any attachment is read, and a failure to
 	// resolve it is NOT fatal.
 	//
@@ -2621,7 +2645,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 				verdict:      string(pr.PlanVerdict),
 				findings:     planFindings(pr),
 				modelUsed:    h.deps.Cfg.PlanModel.String(),
-				payloadBytes: len(planText) + pkBytes,
+				payloadBytes: len(planText) + pkBytes + specBytes,
 			})
 			logOutcome, logVerdict = "context_too_large", pr.PlanVerdict
 			return planEnvelopeResult(pr, planSummaryMeta{ModelUsed: h.deps.Cfg.PlanModel.String(), Source: planSrc.String()}, nil)
@@ -2631,9 +2655,9 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 	}
 
 	planBytes := len(planText)
-	if total := planBytes + pkBytes; total > h.deps.Cfg.PlanMaxPayloadBytes {
+	if total := planBytes + pkBytes + specBytes; total > h.deps.Cfg.PlanMaxPayloadBytes {
 		pr := prependPlanDeprecation(
-			prependPlanClamp(tooLargePlanResult(total, planBytes, pkBytes, contextBytes, h.deps.Cfg.PlanMaxPayloadBytes), clamp),
+			prependPlanClamp(tooLargePlanResultWithSpec(total, planBytes, pkBytes, specBytes, contextBytes, h.deps.Cfg.PlanMaxPayloadBytes), clamp),
 			args.PlanText != "")
 		h.recordStat(statParams{
 			tool:         "validate_plan",
@@ -2661,7 +2685,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 			verdict:         string(pr.PlanVerdict),
 			findings:        planFindings(pr),
 			modelUsed:       h.deps.Cfg.PlanModel.String(),
-			payloadBytes:    planBytes + pkBytes + contextBytes,
+			payloadBytes:    planBytes + pkBytes + specBytes + contextBytes,
 			tasksTotal:      tasksTotal,
 			tasksWithHeader: tasksWithHeader,
 		})
@@ -2690,6 +2714,8 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		ContextFiles:     contextSources(contextFiles),
 		PlanKind:         planKind,
 		BoundaryRules:    boundaryRules,
+		SpecPath:         specSrc.Path,
+		SpecText:         specText,
 	})
 	renderInputs := renderPlanReviewInputs{
 		PlanText:                     planText,
@@ -2702,6 +2728,8 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		ControllerVerifiedReferences: verifiedRefs,
 		PlanKind:                     planKind,
 		BoundaryRules:                boundaryRules,
+		SpecPath:                     specSrc.Path,
+		SpecText:                     specText,
 	}
 	// A round on a known run renders only what it must review; any other call
 	// renders the whole plan.
@@ -2766,7 +2794,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		// claims already moved to the checklist, so re-running the ladder on a
 		// cached entry would empty that checklist. See
 		// planCallContext for the three call orders and for the two
-		// divergences (no checkFileConsistency, no store) this path keeps on
+		// divergences (no server-side plan checks, no store) this path keeps on
 		// purpose.
 		cachedCall := planCallContext{
 			PlanRuns:           h.deps.PlanRuns,
@@ -2803,7 +2831,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 			// reviewer call at all, so it sends the attached set zero times.
 			// Multiplying by reviewerCalls() here billed a 3-call chunked
 			// round's worth of attachment traffic for a round that sent none.
-			payloadBytes:    planBytes + pkBytes + contextBytes,
+			payloadBytes:    planBytes + pkBytes + specBytes + contextBytes,
 			tasksTotal:      tasksTotal,
 			tasksWithHeader: tasksWithHeader,
 		})
@@ -2829,8 +2857,9 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 	// `prior` ensures those aren't dropped if the truncating chunk's bytes
 	// yield further recovery.
 	// Computed BEFORE the truncation handler so the truncation path can carry
-	// it too: this check needs no reviewer and cannot be truncated, so a
-	// truncated response must not drop a finding the server knows for certain.
+	// it too: this check and checkTaskGraph need no reviewer and cannot be
+	// truncated, so a truncated response must not drop a finding the server
+	// knows for certain.
 	fileConsistency := checkFileConsistency(tasks, repoRoot)
 	// herr, not retErr: retErr is this function's NAMED return, read by the
 	// deferred exit logger. Shadowing it here would still work (the return
@@ -2855,6 +2884,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		Clamp:              clamp,
 		ContextFiles:       contextSources(contextFiles),
 		FileConsistency:    fileConsistency,
+		TaskGraph:          checkTaskGraph(tasks),
 		Tasks:              tasks,
 		Rulings:            rulings,
 		VerifiedReferences: verifiedRefs,
@@ -2878,7 +2908,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 				modelUsed:       model.String(),
 				reviewMS:        ms,
 				partial:         p.Partial,
-				payloadBytes:    planBytes + pkBytes + contextPayloadBytes,
+				payloadBytes:    planBytes + pkBytes + specBytes + contextPayloadBytes,
 				tasksTotal:      tasksTotal,
 				tasksWithHeader: tasksWithHeader,
 				checklistItems:  len(p.CodebaseReferenceChecklist),
@@ -2929,7 +2959,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		modelUsed:       modelUsed,
 		reviewMS:        ms,
 		partial:         pr.Partial,
-		payloadBytes:    planBytes + pkBytes + contextPayloadBytes,
+		payloadBytes:    planBytes + pkBytes + specBytes + contextPayloadBytes,
 		tasksTotal:      tasksTotal,
 		tasksWithHeader: tasksWithHeader,
 		checklistItems:  len(pr.CodebaseReferenceChecklist),
@@ -3020,6 +3050,38 @@ type renderPlanReviewInputs struct {
 	ControllerVerifiedReferences []string
 	PlanKind                     string
 	BoundaryRules                []string
+	// SpecPath and SpecText go to the prompts that review the plan as a
+	// whole, never to a chunk prompt.
+	SpecPath string
+	SpecText string
+}
+
+// resolveSpec reads the spec a plan implements. A spec over the plan cap
+// alone returns no text and no error but its size in the source, which the
+// caller's payload check then turns into the too-large response.
+func (h *handlers) resolveSpec(path string) (string, fileSource, error) {
+	text, src, err := resolveFileInput(path, h.deps.Cfg.PlanRoots, h.deps.Cfg.SecretGate, h.deps.Cfg.PlanMaxPayloadBytes)
+	if errors.Is(err, errTooLarge) {
+		return "", src, nil
+	}
+	if err != nil {
+		return "", src, fmt.Errorf("spec_path: %w", err)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", src, errors.New("spec_path: file is empty")
+	}
+	return text, src, nil
+}
+
+// tierTasks lists the tasks declared on a tier below frontier.
+func tierTasks(tasks []planparser.RawTask) []prompts.TierTask {
+	var out []prompts.TierTask
+	for _, t := range tasks {
+		if t.Tier == planparser.TierCheap || t.Tier == planparser.TierStandard {
+			out = append(out, prompts.TierTask{Title: t.Title, Tier: t.Tier})
+		}
+	}
+	return out
 }
 
 // experimentTitles names the plan's experiment tasks, for the single-call
@@ -3068,6 +3130,9 @@ func renderPlanReview(in renderPlanReviewInputs) (renderedPlanReview, error) {
 			PlanKind:                     in.PlanKind,
 			BoundaryRules:                in.BoundaryRules,
 			ExperimentTitles:             experimentTitles(in.Tasks),
+			TierTasks:                    tierTasks(in.Tasks),
+			SpecPath:                     in.SpecPath,
+			SpecText:                     in.SpecText,
 		})
 		if err != nil {
 			return renderedPlanReview{}, fmt.Errorf("render plan prompt: %w", err)
@@ -3087,6 +3152,8 @@ func renderPlanReview(in renderPlanReviewInputs) (renderedPlanReview, error) {
 		ControllerVerifiedReferences: in.ControllerVerifiedReferences,
 		PlanKind:                     in.PlanKind,
 		BoundaryRules:                in.BoundaryRules,
+		SpecPath:                     in.SpecPath,
+		SpecText:                     in.SpecText,
 	})
 	if err != nil {
 		return renderedPlanReview{}, fmt.Errorf("render plan_findings_only: %w", err)
@@ -3109,6 +3176,7 @@ func renderPlanReview(in renderPlanReviewInputs) (renderedPlanReview, error) {
 			ControllerVerifiedReferences: in.ControllerVerifiedReferences,
 			PlanKind:                     in.PlanKind,
 			BoundaryRules:                in.BoundaryRules,
+			TierTasks:                    tierTasks(chunkTasks),
 		})
 		if err != nil {
 			return renderedPlanReview{}, fmt.Errorf("render plan_tasks_chunk: %w", err)
@@ -3253,17 +3321,31 @@ func noHeadingsPlanResult() verdict.PlanResult {
 // even when it isn't what tripped this particular cap. Critical so the
 // ladder derives fail from one critical, matching the explicit Verdict: fail.
 func tooLargePlanResult(total, planBytes, pkBytes, contextBytes, limit int) verdict.PlanResult {
+	return tooLargePlanResultWithSpec(total, planBytes, pkBytes, 0, contextBytes, limit)
+}
+
+// tooLargePlanResultWithSpec is tooLargePlanResult for a call that also
+// carries a spec; the text names the spec only when there is one.
+func tooLargePlanResultWithSpec(total, planBytes, pkBytes, specBytes, contextBytes, limit int) verdict.PlanResult {
+	spec := ""
+	suggestion := "Split the plan into smaller chunks or pass a unified diff."
+	nextAction := "Reduce plan size and retry."
+	if specBytes > 0 {
+		spec = fmt.Sprintf(", spec: %d", specBytes)
+		suggestion = "Split the plan into smaller chunks, shorten the spec, or omit spec_path."
+		nextAction = "Reduce plan or spec size and retry."
+	}
 	return verdict.PlanResult{
 		PlanVerdict: verdict.VerdictFail,
 		PlanFindings: []verdict.Finding{{
 			Severity:   verdict.SeverityCritical,
 			Category:   verdict.CategoryTooLarge,
 			Criterion:  "payload",
-			Evidence:   fmt.Sprintf("payload %d bytes > cap %d (plan: %d, project_knowledge: %d, context_paths: %d)", total, limit, planBytes, pkBytes, contextBytes),
-			Suggestion: "Split the plan into smaller chunks or pass a unified diff.",
+			Evidence:   fmt.Sprintf("payload %d bytes > cap %d (plan: %d, project_knowledge: %d%s, context_paths: %d)", total, limit, planBytes, pkBytes, spec, contextBytes),
+			Suggestion: suggestion,
 		}},
 		Tasks:      []verdict.PlanTaskResult{},
-		NextAction: "Reduce plan size and retry.",
+		NextAction: nextAction,
 	}
 }
 

@@ -95,7 +95,7 @@ responsibility: they still answer for the result at `validate_completion`.
 
 **Strict trigger:** the work is a task with acceptance criteria — from an implementation plan's **Goal / Acceptance criteria / (Non-goals) / (Context)** block ([`authoring.md`](authoring.md) §3), a spec's Goal / Acceptance criteria section, or a goal stated in the conversation. The protocol then applies, whether you implement directly or dispatch it.
 
-**Two workflows.** *Spec-driven* (no plan): one implementer per spec passes the spec's goal, criteria and non-goals verbatim, with the spec's absolute path in `context_paths` (a goal stated only in the conversation has no file: pass its goal and criteria, omit `context_paths`), and runs `validate_task_spec` → `check_progress` → `validate_completion` with no `plan_run_id`, `task_index` or `validate_plan` (give the task a title no live plan run uses: an exact title match attaches the call to that run). *Plan-driven*: the controller flow in [`controller.md`](controller.md) §5.
+**Two workflows.** *Spec-driven* (no plan; a controller may split it: [`controller.md`](controller.md) "Splitting a spec"): its implementer passes the goal, criteria and non-goals verbatim, with the spec's absolute path in `context_paths` (a goal stated in conversation has no file: omit it), and runs `validate_task_spec` → `check_progress` → `validate_completion` with no `plan_run_id`, `task_index` or `validate_plan` (use a title no live plan run uses: an exact match attaches the call to that run). *Plan-driven*: the controller flow in [`controller.md`](controller.md) §5.
 
 **Skip the protocol entirely** for:
 
@@ -156,7 +156,7 @@ implied; the reviewer has not yet seen your code.
 
 **Does `check_progress` catch failing tests?** No — the reviewer reasons over text, not execution. Use it for drift detection (scope creep, untouched ACs, unaddressed findings); run tests separately.
 
-**Cost / latency overhead.** Roughly 1–2 s and $0.001–$0.02 per call without `context_paths`. With a large attached set a single `validate_plan` round can reach ~$1.31 — [`controller.md`](controller.md) §5.8 has the measurement and its drivers. One mandatory `validate_plan` per handoff, two mandatory implementer calls per task (pre + post). Use a cheap-fast model for mid-checks, a stronger one for handoff/post.
+**Cost / latency.** Roughly 1–2 s and $0.001–$0.02 per call without `context_paths`. Attachments can take a `validate_plan` round to ~$1.31 ([`plan-review-args.md`](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/plan-review-args.md)). Mandatory: one `validate_plan` per handoff, two calls per task (pre + post). Use a cheap-fast model for mid-checks, a stronger one for handoff/post.
 
 **Where do I file bugs?** <https://github.com/patiently/anti-tangent-mcp/issues>.
 

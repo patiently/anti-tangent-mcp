@@ -51,7 +51,12 @@ const planSuffixMarker = "## What to evaluate"
 // edit that removes it degrades to today's uncached behavior rather than
 // silently caching the wrong span.
 func splitPlanPrompt(body string) Output {
-	idx := planSuffixIndex(body)
+	return splitPlanPromptAt(body, planSuffixIndex(body))
+}
+
+// splitPlanPromptAt divides body at idx, the offset planSuffixIndex found. A
+// negative idx makes the whole body the suffix.
+func splitPlanPromptAt(body string, idx int) Output {
 	if idx < 0 {
 		return Output{System: systemPrompt, User: body, UserSuffix: body}
 	}
@@ -325,6 +330,25 @@ type PlanInput struct {
 	PlanKind         string
 	BoundaryRules    []string
 	ExperimentTitles []string
+	// TierTasks are the plan's tasks declared below frontier; empty renders no
+	// tier section. SpecPath and SpecText are the spec the plan implements;
+	// an empty SpecText renders no spec section. Both render after the
+	// "## What to evaluate" heading, so they never enter the shared prefix.
+	TierTasks []TierTask
+	SpecPath  string
+	SpecText  string
+}
+
+// HasDependsOn reports whether a task of the plan has a **Depends on:**
+// header. Only the plan-level sections after the shared prefix read it.
+func (in PlanInput) HasDependsOn() bool {
+	return planparser.HasDependsOnHeader(in.PlanText)
+}
+
+// TierTask is a plan task the controller declared on a tier below frontier.
+type TierTask struct {
+	Title string
+	Tier  string
 }
 
 // AgentNetwork reports whether the plan declared itself agent-network work.
@@ -731,6 +755,9 @@ type PlanChunkInput struct {
 	// prefix, so every call of one review must carry the same values.
 	PlanKind      string
 	BoundaryRules []string
+	// TierTasks are the chunk's tasks declared below frontier, rendered in the
+	// per-call section.
+	TierTasks []TierTask
 }
 
 // AgentNetwork reports whether the plan declared itself agent-network work.
@@ -776,7 +803,19 @@ func RenderPlanFindingsOnly(in PlanInput) (Output, error) {
 	if err != nil {
 		return Output{}, err
 	}
-	return splitPlanPrompt(body), nil
+	if in.SpecText == "" {
+		return splitPlanPrompt(body), nil
+	}
+	// The spec renders after the real heading and may itself hold a line
+	// starting with the marker, which a LastIndex over the full body would
+	// take for the heading. Everything before the heading is the same with or
+	// without the spec, so find the offset in a render without it.
+	in.SpecText = ""
+	bare, err := render("plan_findings_only.tmpl", in)
+	if err != nil {
+		return Output{}, err
+	}
+	return splitPlanPromptAt(body, planSuffixIndex(bare)), nil
 }
 
 func RenderPrime(in PrimeInput) (Output, error) {

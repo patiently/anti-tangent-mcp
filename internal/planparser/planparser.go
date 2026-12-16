@@ -28,6 +28,19 @@ type RawTask struct {
 	Rung        string
 	UnknownKind string
 	UnknownRung string
+	// DependsOn lists the task numbers the **Depends on:** header names, and
+	// UnresolvedDependsOn its items that are not a task number. The parser
+	// does not check that a number names a task in the plan.
+	DependsOn           []int
+	UnresolvedDependsOn []string
+	// Tier is the **Tier:** header: TierCheap, TierStandard or TierFrontier,
+	// the last also when the header is absent, empty or unknown. UnknownTier
+	// holds a first word that names no tier.
+	Tier        string
+	UnknownTier string
+	// HasDispatchHeader is true when the body has a **Depends on:** or
+	// **Tier:** line, even an empty one.
+	HasDispatchHeader bool
 }
 
 // taskHeadingRe matches task heading lines at heading levels h2–h4, e.g.
@@ -68,6 +81,8 @@ func SplitTasks(planText string) ([]RawTask, string) {
 		headingLine := planText[m[0]:m[1]]
 		title := strings.TrimSpace(strings.TrimLeft(headingLine, "#"))
 		kind, unknownKind, rung, unknownRung := taskKinds(body)
+		deps, unresolvedDeps := dependsOn(body)
+		tier, unknownTier := taskTier(body)
 		tasks = append(tasks, RawTask{
 			Title:               title,
 			Body:                body,
@@ -76,6 +91,11 @@ func SplitTasks(planText string) ([]RawTask, string) {
 			Rung:                rung,
 			UnknownKind:         unknownKind,
 			UnknownRung:         unknownRung,
+			DependsOn:           deps,
+			UnresolvedDependsOn: unresolvedDeps,
+			Tier:                tier,
+			UnknownTier:         unknownTier,
+			HasDispatchHeader:   hasDispatchHeader(body),
 		})
 	}
 	return tasks, preamble

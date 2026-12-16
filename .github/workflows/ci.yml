@@ -182,6 +182,9 @@ jobs:
       - name: Session guard and edit gate
         run: python3 -B plugin/anti-tangent-guard/hooks/check_task_start_test.py
 
+      - name: Completion gate, stored session id
+        run: python3 -B plugin/anti-tangent-guard/hooks/check_task_complete_test.py
+
       - name: Stop check
         run: python3 -B plugin/anti-tangent-guard/hooks/check_task_stop_test.py
 
