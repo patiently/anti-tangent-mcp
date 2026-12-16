@@ -87,6 +87,10 @@ to happen in the `anti-tangent-guard` plugin.
      carried a diff replaces the set with the base ids that review raised.
    - A truncated or partial review adds what it raised and removes nothing. A completion with no
      diff, and any call rejected before review, changes nothing.
+   - "Truncated" and "partial" are the server's existing signals: the review hit the reviewer's output
+     cap (`Truncated`), or only some of its findings could be recovered (`Partial`). A review with
+     neither is complete. Reviewer output that still does not parse after the retry fails the call with
+     an error and changes nothing.
    - Every `check_progress` and `validate_completion` envelope of a session with `agent_code: true`,
      rejections included, carries `human_override_required`: the whole current set, sorted, and `[]`
      when it is empty. Every other envelope omits the key, including `session_not_found`, where
