@@ -124,7 +124,7 @@ branch and index. Each prompt carries the §4.2 clause,
   before closing it.
 
 The guard refuses a gate that skips these steps, and any close without the stored session's passing
-review. A lightweight dispatch has no id: run it in the foreground, or use the full clause.
+(or overridden) review. A lightweight dispatch has no id: run it in the foreground, or use the full clause.
 
 **Report.** After the last task, call `plan_run_report`. The pull request carries
 `anti-tangent-plan-run:`, no session lines (outcome.md).
