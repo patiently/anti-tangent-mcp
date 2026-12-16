@@ -149,6 +149,15 @@ type Session struct {
 	// the stats event file for this session, so a call that sends the same
 	// result again does not record the run a second time.
 	CodesceneEventKey string
+	// AgentCode is set when the task was declared as code that builds model
+	// input or acts on what a person or a model wrote. Such a task's diffs are
+	// checked for matching on free-form text.
+	AgentCode bool
+	// TextMatches holds the base id of every text_matching finding a review on
+	// this session raised: true while the finding is open, false once a
+	// complete review of a diff no longer raised it. A closed id stays, so a
+	// ruling that names it is still recognised as one no ruling can settle.
+	TextMatches map[string]bool
 	// OverBuildingAnswered is set once a validate_completion on the session
 	// carried a finding_responses answer to an over_building finding, and
 	// never cleared: an answer is sent once, and must still stand on the

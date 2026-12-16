@@ -295,6 +295,9 @@ Report every stale comment in ONE finding, however many there are: `category: qu
 Check the change against the boundary rules above. Judge only the lines the diff adds (`+` lines): a breach there is `severity: major`. Code the diff does not add is out of scope, and with no diff report no breach at all.
 
 {{end -}}
+{{if and .AgentCode .FinalDiff -}}
+{{template "text_matching"}}
+{{end -}}
 ### Over-building
 
 The implementer was handed this ruleset when the task started:

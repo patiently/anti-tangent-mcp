@@ -99,6 +99,13 @@ type Envelope struct {
 	// RedispatchTier is set on validate_completion when an escalation shows
 	// the task needs a higher tier than it was dispatched on.
 	RedispatchTier string `json:"redispatch_tier,omitempty"`
+	// HumanOverrideRequired lists the open text_matching findings' base ids,
+	// sorted. nil leaves the key out; an agent-code session's check_progress
+	// and validate_completion envelopes always set it, to an empty list when
+	// nothing is open, because the anti-tangent-guard plugin reads the key's
+	// presence as "this review knows the current set". omitzero, not
+	// omitempty, keeps that empty list on the wire.
+	HumanOverrideRequired []string `json:"human_override_required,omitzero"`
 }
 
 // ValidateTaskSpecArgs is the input schema for the pre-hook.
@@ -131,6 +138,7 @@ type ValidateTaskSpecArgs struct {
 	BoundaryRules    []string `json:"boundary_rules,omitempty" jsonschema:"Your project's rules for what code may do with reply and user text. A spec, and later a change, that does what a rule forbids draws boundary_violation. Left out on a call that attaches to a plan run, the run's rules apply. Stored on the session for check_progress and validate_completion. At most 20 entries of at most 1000 characters each."`
 	ImplementerModel string   `json:"implementer_model,omitempty" jsonschema:"Your exact model ID, as the host reports it (for example claude-sonnet-5-5). Used only to group statistics by implementer model. At most 100 characters, no control character."`
 	DispatchTier     string   `json:"dispatch_tier,omitempty" jsonschema:"The tier your controller dispatched you on: cheap, standard or frontier. Below frontier the review checks the spec against the tier rule, and validate_completion asks for a redispatch when an escalation shows the task needs a higher tier. Any other value is rejected."`
+	AgentCode        *bool    `json:"agent_code,omitempty" jsonschema:"true when the task's code builds model input, or acts on what a person or a model wrote; false when it does neither. Copy it from your dispatch. When true, check_progress and validate_completion check the lines a diff adds for matching on free-form text, and such a finding needs a human override. Left out, the review judges from the spec whether it should have been set."`
 }
 
 type handlers struct {
@@ -238,6 +246,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 				ProjectKnowledge: inputs.ProjectKnowledge,
 				ContextFiles:     toPromptContextFiles(contextFiles),
 				DispatchTier:     inputs.DispatchTier,
+				AgentCode:        args.AgentCode,
 			})
 		},
 		"render pre prompt",
@@ -252,6 +261,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		return nil, Envelope{}, err
 	}
 	result := out.Result
+	result.Findings = settleTextMatches(result.Findings, false)
 	result.Findings = dropUnrequestedBoundaryViolations(result.Findings, len(spec.BoundaryRules) > 0, false)
 	result.Findings = suppressTestabilityExtractionScopeDrift(result.Findings, inputs.TestabilityExtractions)
 	result.Findings = suppressUnverifiableCodebaseClaim(result.Findings, inputs.ControllerVerifiedReferences)
@@ -285,7 +295,8 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		CodebaseReferenceChecklist: checklist,
 	}
 
-	guidance, err := prompts.ImplementationGuidance()
+	agentCode := args.AgentCode != nil && *args.AgentCode
+	guidance, err := prompts.ImplementationGuidance(agentCode)
 	if err != nil {
 		return nil, Envelope{}, fmt.Errorf("render implementation guidance: %w", err)
 	}
@@ -293,6 +304,9 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 	env.NextAction = strings.TrimRight(env.NextAction, " \t\r\n") + " Read `implementation_guidance` before writing code."
 	if len(checklist) > 0 {
 		env.NextAction += taskSpecChecklistNextAction
+	}
+	if raisesUndeclaredAgentCode(env.Findings) {
+		env.NextAction = undeclaredAgentCodeNextAction + env.NextAction
 	}
 
 	// After the verdict, like the plan_run_id advisory: the notes describe
@@ -321,6 +335,9 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		warnDegradedEvidencePlan(sess.ID, len(rawPlan.Entries)+rawPlan.Malformed, len(env.EvidencePlan), len(spec.AcceptanceCriteria))
 		h.deps.Sessions.SetDispatch(sess.ID, inputs.DispatchTier, env.EvidencePlan)
 		h.deps.Sessions.RecordIssuedIDs(sess.ID, envelopeIDs(env))
+		if agentCode {
+			h.deps.Sessions.SetAgentCode(sess.ID)
+		}
 		// Re-fetch so LastAccessed reflects the final mutation.
 		if refreshed, ok := h.deps.Sessions.Get(sess.ID); ok {
 			sess = refreshed
@@ -347,6 +364,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 		dispatchTier:        inputs.DispatchTier,
 		evidencePlanEntries: len(env.EvidencePlan),
 		notProvableByDiff:   notProvableByDiff(env.EvidencePlan),
+		agentCode:           agentCode,
 	})
 	return envelopeResult(env)
 }
@@ -470,6 +488,10 @@ type statParams struct {
 	dispatchTier        string
 	evidencePlanEntries int
 	notProvableByDiff   int
+	// agentCode is set by validate_task_spec, whose truncated review has no
+	// session to read it from. recordStat reads it off the session otherwise,
+	// so a rejected call's event carries it too.
+	agentCode bool
 }
 
 // recordStat maps a statParams into a stats.Event and records it.
@@ -480,6 +502,9 @@ func (h *handlers) recordStat(p statParams) {
 		return
 	}
 	sev, cat, crit, total := stats.CountFindings(p.findings)
+	if p.sessionID != "" && !p.agentCode {
+		_, p.agentCode, _ = h.deps.Sessions.TextMatches(p.sessionID)
+	}
 	ev := stats.Event{
 		Ts:              time.Now().UTC().Truncate(time.Second),
 		Tool:            p.tool,
@@ -504,6 +529,8 @@ func (h *handlers) recordStat(p statParams) {
 		DispatchTier:        p.dispatchTier,
 		EvidencePlanEntries: p.evidencePlanEntries,
 		NotProvableByDiff:   p.notProvableByDiff,
+
+		AgentCode: p.agentCode,
 	}
 	if p.tests != nil {
 		ev.TestsAdded = p.tests.Added
@@ -580,6 +607,8 @@ type CheckProgressArgs struct {
 	SessionID         string    `json:"session_id"     jsonschema:"The session_id returned by this task's validate_task_spec call."`
 	WorkingOn         string    `json:"working_on"     jsonschema:"What you are doing right now, in a sentence or two. The reviewer checks the changed files against it for drift."`
 	ChangedFiles      []FileArg `json:"changed_files,omitempty" jsonschema:"Files changed so far, each with its full current content. Counts toward the payload cap, ANTI_TANGENT_MAX_PAYLOAD_BYTES, default 204800 bytes."`
+	Diff              string    `json:"diff,omitempty" jsonschema:"A unified diff of the task's changes so far. On a task declared with agent_code the lines it adds are checked for matching on free-form text. Counts toward the payload cap. Mutually exclusive with diff_path."`
+	DiffPath          string    `json:"diff_path,omitempty" jsonschema:"Absolute path to a unified diff file that the server reads instead of diff. With ANTI_TANGENT_PLAN_ROOTS set it must be under one of those roots, for example inside the repository. An empty file is rejected. A file the secret gate refuses (ANTI_TANGENT_SECRET_GATE) fails the call."`
 	Questions         []string  `json:"questions,omitempty" jsonschema:"Open questions you want the reviewer to weigh in on."`
 	ModelOverride     string    `json:"model_override,omitempty" jsonschema:"Reviewer model for this call only, as provider:model, such as anthropic:claude-opus-4-7. Must be on the server's model allowlist."`
 	MaxTokensOverride int       `json:"max_tokens_override,omitempty" jsonschema:"Reviewer output-token budget for this call only. 0 uses the configured default; a value above ANTI_TANGENT_MAX_TOKENS_CEILING is clamped with a minor finding; a negative value is rejected."`
@@ -590,6 +619,10 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 		return nil, Envelope{}, errors.New("session_id and working_on are required")
 	}
 
+	if args.Diff != "" && args.DiffPath != "" {
+		return nil, Envelope{}, errors.New("diff and diff_path are mutually exclusive")
+	}
+
 	maxTokens, clamp, err := effectiveMaxTokens(args.MaxTokensOverride, h.deps.Cfg.PerTaskMaxTokens, h.deps.Cfg.MaxTokensCeiling)
 	if err != nil {
 		return nil, Envelope{}, err
@@ -597,30 +630,24 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 
 	sess, ok := h.deps.Sessions.Get(args.SessionID)
 	if !ok {
-		env := prependClamp(notFoundEnvelope("check_progress", args.SessionID, h.deps.Cfg.MidModel), clamp)
-		h.recordStat(statParams{
-			tool:      "check_progress",
-			verdict:   env.Verdict,
-			findings:  env.Findings,
-			modelUsed: env.ModelUsed,
-			sessionID: env.SessionID,
-		})
-		return rejectionEnvelopeResult(env)
+		return h.rejectProgress(notFoundEnvelope("check_progress", args.SessionID, h.deps.Cfg.MidModel), clamp, 0)
 	}
 
-	if size := totalBytes(args.ChangedFiles); size > h.deps.Cfg.MaxPayloadBytes {
-		env := prependClamp(tooLargeEnvelope("check_progress", sess.ID, h.deps.Cfg.MidModel, size, h.deps.Cfg.MaxPayloadBytes,
-			"Send a smaller changed_files set, or split the checkpoint into smaller chunks."), clamp)
-		h.recordStat(statParams{
-			tool:         "check_progress",
-			verdict:      env.Verdict,
-			findings:     env.Findings,
-			modelUsed:    env.ModelUsed,
-			sessionID:    env.SessionID,
-			payloadBytes: size,
-		})
-		return rejectionEnvelopeResult(env)
+	diff, rejection, err := h.resolveProgressDiff(args)
+	if err != nil {
+		return nil, Envelope{}, err
 	}
+	if rejection != nil {
+		return h.rejectProgress(*rejection, clamp, 0)
+	}
+	payloadBytes := totalBytes(args.ChangedFiles) + len(diff)
+	if payloadBytes > h.deps.Cfg.MaxPayloadBytes {
+		return h.rejectProgress(tooLargeEnvelope("check_progress", sess.ID, h.deps.Cfg.MidModel, payloadBytes, h.deps.Cfg.MaxPayloadBytes,
+			progressShrinkAdvice), clamp, payloadBytes)
+	}
+	// Whether the prompt carries the text-matching section, which is also
+	// whether this review may raise a text_matching finding.
+	textMatching := sess.AgentCode && strings.TrimSpace(diff) != ""
 
 	state, _ := h.deps.Sessions.ReviewState(sess.ID)
 	spec := h.sessionSpec(sess)
@@ -635,6 +662,8 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 				WorkingOn:         args.WorkingOn,
 				Files:             toPromptFiles(args.ChangedFiles),
 				Questions:         args.Questions,
+				Diff:              diff,
+				AgentCode:         textMatching,
 			})
 		},
 		"render mid prompt",
@@ -648,6 +677,8 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 		return nil, Envelope{}, err
 	}
 	result := out.Result
+	result.Findings = settleTextMatches(result.Findings, textMatching)
+	malformedNote, malformed := malformedTextMatchNote(result.Findings)
 	result.Findings = capProgressBoundaryViolations(dropUnrequestedBoundaryViolations(result.Findings, len(spec.BoundaryRules) > 0, false))
 	result.Findings = withServerFindings(clamp, result.Findings, out.Server)
 	result = verdict.FinalizeVerdict(result)
@@ -662,7 +693,14 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 		ReviewMS:   out.ReviewMS,
 		Partial:    result.Partial,
 	}
+	if malformed {
+		env.Findings = append(env.Findings, malformedNote)
+	}
 	assignEnvelopeIDs(&env)
+	if textMatching {
+		h.deps.Sessions.UpdateTextMatches(sess.ID, textMatchIDs(env.Findings), false)
+	}
+	env = h.withHumanOverride(env)
 
 	// A truncated review records no checkpoint: its findings are incomplete,
 	// and a later check_progress would list them as the task's prior findings.
@@ -671,7 +709,7 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 			At:        time.Now(),
 			WorkingOn: args.WorkingOn,
 			FileCount: len(args.ChangedFiles),
-			Verdict:   result.Verdict,
+			Verdict:   verdict.Verdict(env.Verdict),
 			Findings:  env.Findings,
 		})
 		h.deps.Sessions.RecordIssuedIDs(sess.ID, envelopeIDs(env))
@@ -692,7 +730,7 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 		reviewMS:     env.ReviewMS,
 		partial:      env.Partial,
 		sessionID:    env.SessionID,
-		payloadBytes: totalBytes(args.ChangedFiles),
+		payloadBytes: payloadBytes,
 	})
 	return envelopeResult(env)
 }
@@ -1253,7 +1291,7 @@ func (h *handlers) rejectTaskSpecContextPaths(cerr error) (*mcp.CallToolResult, 
 		findings:  env.Findings,
 		modelUsed: env.ModelUsed,
 	})
-	return rejectionEnvelopeResult(env)
+	return h.rejectionEnvelopeResult(env)
 }
 
 // rejectCompletionContextPaths is rejectTaskSpecContextPaths for
@@ -1271,7 +1309,7 @@ func (h *handlers) rejectCompletionContextPaths(cerr error, sessionID string, li
 	env.SessionID = sessionID
 	env.Lightweight = lightweight
 	h.recordStat(statParams{tool: "validate_completion", verdict: env.Verdict, findings: env.Findings, modelUsed: env.ModelUsed, sessionID: env.SessionID})
-	return rejectionEnvelopeResult(env)
+	return h.rejectionEnvelopeResult(env)
 }
 
 func validateCompletionTool() *mcp.Tool {
@@ -1885,10 +1923,10 @@ func hasNonEmptyEvidence(args *ValidateCompletionArgs, resolvedFiles []FileArg) 
 //   - the reviewer's findings alone go through the ruling waiver and repeat
 //     marking; the server's own findings join them, and the verdict is
 //     finalized once over the assembled list;
-//   - advisories about this call's arguments are appended, then an
-//     escalation, or failing that submission_defect_only, rewrites
-//     next_action;
-//   - display IDs are assigned, and one locked session update records the
+//   - advisories about this call's arguments are appended and display IDs
+//     assigned; then open text_matching findings, or failing that an
+//     escalation, or failing that submission_defect_only, rewrite next_action;
+//   - one locked session update records the
 //     issued IDs, this call's new rulings and the escalated flag, and replaces
 //     the prior findings unless the review was truncated;
 //   - the session TTL fields, the plan-run row and stats are updated, and the
@@ -1964,7 +2002,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 				sessionID:    env.SessionID,
 				payloadBytes: tooLarge.bytes,
 			})
-			return rejectionEnvelopeResult(env)
+			return h.rejectionEnvelopeResult(env)
 		}
 		return nil, Envelope{}, err
 	}
@@ -1997,7 +2035,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 				sessionID:    clamped.SessionID,
 				payloadBytes: totalCompletionBytes(resolvedFiles, args.FinalDiff),
 			})
-			return rejectionEnvelopeResult(clamped)
+			return h.rejectionEnvelopeResult(clamped)
 		}
 		// Other real evidence exists (non-empty test_evidence, or another
 		// non-empty file): do not reject the call, but do not let the gap go
@@ -2035,7 +2073,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 			sessionID:    env.SessionID,
 			payloadBytes: size,
 		})
-		return rejectionEnvelopeResult(env)
+		return h.rejectionEnvelopeResult(env)
 	}
 
 	// 5b. exit_contracts normalization. Runs after the payload-cap check
@@ -2086,7 +2124,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 			cached:       true,
 			payloadBytes: totalCompletionBytes(resolvedFiles, args.FinalDiff),
 		})
-		return rejectionEnvelopeResult(c)
+		return h.rejectionEnvelopeResult(c)
 	}
 	if reason, suggestion := checkEvidenceShape(args.FinalDiff, resolvedFiles); reason != "" {
 		env := malformedEvidenceEnvelope("validate_completion", args.SessionID, reason, suggestion, h.deps.Cfg.PostModel.String())
@@ -2101,7 +2139,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 			sessionID:    clamped.SessionID,
 			payloadBytes: totalCompletionBytes(resolvedFiles, args.FinalDiff),
 		})
-		return rejectionEnvelopeResult(clamped)
+		return h.rejectionEnvelopeResult(clamped)
 	}
 
 	// 7/8. session lookup + spec selection.
@@ -2146,7 +2184,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 				sessionID:    env.SessionID,
 				payloadBytes: totalCompletionBytes(resolvedFiles, args.FinalDiff),
 			})
-			return rejectionEnvelopeResult(env)
+			return h.rejectionEnvelopeResult(env)
 		}
 		spec = h.sessionSpec(sess)
 		state, _ := h.deps.Sessions.ReviewState(sess.ID)
@@ -2158,7 +2196,9 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 
 	// 8a. Agent-network rejections, before any reviewer call.
 	if f, nextAction, rejected := agentRejection(spec, lightweight, args.FinalDiff, resolvedFiles, ratedigest.RawKept(args.RateDigest)); rejected {
-		env := prependClamp(agentRejectionEnvelope(args.SessionID, h.deps.Cfg.PostModel.String(), lightweight, f, nextAction), clamp)
+		// This rejection can be a warn, so the open ids join it before its
+		// verdict is recorded.
+		env := h.withHumanOverride(prependClamp(agentRejectionEnvelope(args.SessionID, h.deps.Cfg.PostModel.String(), lightweight, f, nextAction), clamp))
 		h.recordStat(statParams{
 			tool:         "validate_completion",
 			verdict:      env.Verdict,
@@ -2167,7 +2207,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 			sessionID:    env.SessionID,
 			payloadBytes: totalCompletionBytes(resolvedFiles, args.FinalDiff),
 		})
-		return rejectionEnvelopeResult(env)
+		return h.rejectionEnvelopeResult(env)
 	}
 
 	// 8b. Built only once no rejection can follow: evidenceCacheKey leaves
@@ -2175,6 +2215,9 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	// repo_root advisories belong only on a reviewed call.
 	staleComments, repoRootAdvisories := staleCommentHint(h.deps.Cfg, args.FinalDiff, args.RepoRoot, resolvedFiles)
 	evidence := buildCompletionEvidence(sess, spec.AcceptanceCriteria, acEvidence)
+	// Whether the prompt carries the text-matching section, which is also
+	// whether this review may raise a text_matching finding.
+	textMatching := !lightweight && sess.AgentCode && strings.TrimSpace(args.FinalDiff) != ""
 
 	model, rendered, err := h.resolveModelAndRender(
 		args.ModelOverride,
@@ -2201,6 +2244,7 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 				EvidencePlan:                   evidence.plan,
 				EvidencePointers:               evidence.pointers,
 				EvidencePointersUnbound:        evidence.unbound,
+				AgentCode:                      textMatching,
 			})
 		},
 		"render post prompt",
@@ -2236,7 +2280,8 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	}
 	// Rulings and repeats see the reviewer's findings alone, before any server
 	// finding joins them.
-	reviewerFindings := dropUnrequestedBoundaryViolations(out.Result.Findings, len(spec.BoundaryRules) > 0, false)
+	reviewerFindings := settleTextMatches(out.Result.Findings, textMatching)
+	reviewerFindings = dropUnrequestedBoundaryViolations(reviewerFindings, len(spec.BoundaryRules) > 0, false)
 	keyUnresolvedPointers(reviewerFindings, spec.AcceptanceCriteria, evidence.inRange, review)
 	reviewer, waived := waiveRuled(reviewerFindings, "", review.rulings, review.shown)
 	// A same_as naming a pre-task finding is captured here, before markRepeats
@@ -2317,6 +2362,9 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 	if len(evidence.unmatched) > 0 {
 		env.Findings = append(env.Findings, acEvidenceUnmatchedFinding(evidence.unmatched, len(spec.AcceptanceCriteria)))
 	}
+	if f, ok := malformedTextMatchNote(reviewer); ok {
+		env.Findings = append(env.Findings, f)
+	}
 	assignEnvelopeIDs(&env)
 	// Restored after assignEnvelopeIDs, which clears same_as unconditionally:
 	// this is the one case where the reviewer's same_as is the actual answer,
@@ -2325,12 +2373,22 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 		idCopy := id
 		env.Findings[len(head)+i].SameAs = &idCopy
 	}
-	// An escalated response does not say resubmit: resubmitting without a code
+	if !lightweight {
+		if textMatching {
+			h.deps.Sessions.UpdateTextMatches(sess.ID, textMatchIDs(reviewer), !out.Truncated && !out.Result.Partial)
+		}
+		env.SessionID = sess.ID
+		env = h.withHumanOverride(env)
+	}
+	// Open text_matching ids already opened next_action, and the prefixes
+	// below would contradict it: some offer a controller ruling, or say no
+	// rework is implied. An escalated response does not say resubmit: resubmitting without a code
 	// change is the loop escalation stops, and a repeated insufficient_evidence
 	// finding is both a submission defect and an escalation.
 	var redispatchTriggers []string
 	env.RedispatchTier, redispatchTriggers = redispatchTier(sessionDispatchTier(sess), env.Findings, escalateIDs)
 	switch {
+	case len(env.HumanOverrideRequired) > 0:
 	case env.RedispatchTier != "":
 		env.NextAction = redispatchNextAction(env.RedispatchTier, redispatchTriggers) + env.NextAction
 	case env.Escalate:
@@ -2368,7 +2426,6 @@ func (h *handlers) ValidateCompletion(ctx context.Context, _ *mcp.CallToolReques
 		if refreshed, ok := h.deps.Sessions.Get(sess.ID); ok {
 			sess = refreshed
 		}
-		env.SessionID = sess.ID
 		env = h.withSessionTTL(env, sess)
 	}
 

@@ -207,6 +207,8 @@ func (h *handlers) PrimeProjectKnowledge(ctx context.Context, _ *mcp.CallToolReq
 		return nil, verdict.PrimeResult{}, err
 	}
 
+	result.Findings = settleTextMatches(result.Findings, false)
+
 	// 10. Post-processing: KBStore-aware bm_commands gating and
 	// kb_store_mismatch findings. Use an EMPTY slice (NOT nil) so the
 	// strict-schema "bm_commands required" invariant holds if the result is

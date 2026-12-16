@@ -65,6 +65,10 @@ type Event struct {
 	EvidencePlanEntries int    `json:"evidence_plan_entries,omitempty"`
 	NotProvableByDiff   int    `json:"not_provable_by_diff,omitempty"`
 
+	// AgentCode is set on the events of a task declared as agent code, whose
+	// added code is checked for matching on free-form text.
+	AgentCode bool `json:"agent_code,omitempty"`
+
 	// InputTokens / OutputTokens are set only by the I/O-delegation tools
 	// (bulk_read, code_write). They are what makes "tokens kept out of the
 	// implementer's context" computable. omitempty so no existing event shape

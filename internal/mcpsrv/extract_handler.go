@@ -210,6 +210,8 @@ func (h *handlers) ExtractProjectKnowledge(ctx context.Context, _ *mcp.CallToolR
 		return nil, verdict.ExtractResult{}, err
 	}
 
+	result.Findings = settleTextMatches(result.Findings, false)
+
 	// 8a. Merge preFindings from step 4 into the parsed result. The mixed
 	// envelope case (some envelopes have evidence, others are evidence-bare or
 	// have malformed diff/files but valid test_evidence) accumulated

@@ -4196,7 +4196,7 @@ func TestValidateTaskSpec_ReturnsImplementationGuidance(t *testing.T) {
 		TaskTitle: "T", Goal: "g", AcceptanceCriteria: []string{"a"},
 	})
 	require.NoError(t, err)
-	want, err := prompts.ImplementationGuidance()
+	want, err := prompts.ImplementationGuidance(false)
 	require.NoError(t, err)
 	assert.Equal(t, want, env.ImplementationGuidance)
 	assert.True(t, strings.HasPrefix(env.ImplementationGuidance, "## Build guidance"))

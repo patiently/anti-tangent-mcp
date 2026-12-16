@@ -63,6 +63,7 @@ func validCategory(c Category) bool {
 		CategoryConventionDeviation, CategoryAttestationContradiction,
 		CategoryContradictedCodebaseClaim,
 		CategoryCorrectness, CategoryTestAdequacy, CategoryBoundaryViolation,
+		CategoryTextMatching,
 		CategoryKBGap, CategoryAmbiguousPick, CategoryMissingIndexEntry,
 		CategoryInsufficientEvidence, CategoryRedundantProposal, CategoryContradictsExisting,
 		CategoryOther:

@@ -253,3 +253,24 @@ func TestStore_CodesceneEventKeyIsReplacedOnlyByANonEmptyKey(t *testing.T) {
 		t.Fatalf("a new key must replace the stored one, got %q", st.CodesceneEventKey)
 	}
 }
+
+func TestStore_TextMatchesOpenSet(t *testing.T) {
+	s := NewStore(time.Hour)
+	sess := s.Create(TaskSpec{Title: "t"}, "")
+	require.True(t, s.SetAgentCode(sess.ID))
+	open, agentCode, ok := s.TextMatches(sess.ID)
+	require.True(t, ok)
+	assert.True(t, agentCode)
+	assert.Equal(t, []string{}, open)
+
+	assert.Equal(t, []string{"f_b"}, s.UpdateTextMatches(sess.ID, []string{"f_b"}, false))
+	assert.Equal(t, []string{"f_a", "f_b"}, s.UpdateTextMatches(sess.ID, []string{"f_a"}, false), "adding keeps what is open")
+	assert.Equal(t, []string{"f_c"}, s.UpdateTextMatches(sess.ID, []string{"f_c"}, true), "replacing closes the rest")
+
+	st, ok := s.ReviewState(sess.ID)
+	require.True(t, ok)
+	assert.Equal(t, map[string]bool{"f_a": true, "f_b": true, "f_c": true}, st.TextMatchIDs, "a closed id is still known")
+
+	_, _, ok = s.TextMatches("missing")
+	assert.False(t, ok)
+}

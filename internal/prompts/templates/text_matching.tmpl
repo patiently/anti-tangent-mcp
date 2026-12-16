@@ -1,0 +1,24 @@
+{{define "match_definition"}}A match is any comparison, search, tokenisation, or length or shape test whose operand is reply or user text, whatever API performs it (`Regex`, `contains`, `startsWith`, `split`, `length`, equality against a literal). A check over a structured field (a consent stamp, a ZIP field, a submission record, an enum a classifier returned) is never a match. Handing the text to a model and acting on the structured value it returns is not a match either: the match is code that reads the words itself.{{end}}{{define "text_matching"}}### Matching on free-form text
+
+This task's code builds model input, or acts on what a person or a model wrote. People and models phrase one meaning in countless ways, so a word list, a pattern or a length test over their words never covers it.
+
+{{template "match_definition"}}
+
+The operand must be free-form natural language from a person or a model. A structured field is out of scope, and so is an enum or other structured value a model returned. Judge a check by its operand, not by the API it calls.
+
+Judge only the lines the diff adds (`+` lines). Code the diff does not add is out of scope, whether it shows as a context line or in a whole file.
+
+Report each instance as its own finding: `category: text_matching`, `severity: critical`, `criterion: text_matching:<repo-relative path>:<enclosing function or variable>`, for example `text_matching:bot/reply.py:is_opt_out`. The criterion identifies the instance on every later review, so take the path from the diff header without its `a/` or `b/` prefix, spell the function or variable exactly as the code does, and add nothing else. In `evidence`, give the file and line and quote the line. In `suggestion`, name the model-side alternative: a structured output field, a classifier call, or a prompt sentence. There are no exceptions: when a case looks like a regulated keyword, such as an SMS opt-out, say so in `suggestion` and report it all the same. A line that also breaks a boundary rule draws both findings.
+
+No controller ruling settles this finding. Report it even when a ruling above covers the same line under another category. An implementer's answer to it settles it only when the answer shows that the operand is a structured value rather than free-form text; any other argument changes nothing, and you raise the finding again under the same criterion.
+{{end}}{{define "text_matching_guidance"}}## Free-form text (this task is agent code)
+
+Never match on free-form text from a person or a model: no word list, regular
+expression, `contains`, split, or length or shape test over their words. Have
+the model return a structured value (an enum or a field in its output, a
+classifier call) and act on that, or fix the prompt.
+
+When you believe a matcher truly must exist, a regulated keyword included, it
+needs an override from the human: stop and ask your controller before you build
+it. No controller ruling and no answer to the reviewer replaces that override.
+{{end}}

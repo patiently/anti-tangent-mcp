@@ -73,3 +73,13 @@ func TestParsePlan_ClearsServerSetKinds(t *testing.T) {
 	require.Empty(t, pr.Tasks[0].Rung)
 	require.Empty(t, pr.Tasks[0].PlanKind)
 }
+
+func TestTextMatching_AcceptedByEverySchemaAndParser(t *testing.T) {
+	for _, s := range [][]byte{Schema(), PreSchema(), PlanSchema(), TasksOnlySchema(), PlanFindingsOnlySchema(), PrimeSchema(), ExtractSchema()} {
+		require.Contains(t, string(s), `"text_matching"`)
+	}
+	r, err := Parse([]byte(`{"verdict":"fail","findings":[{"severity":"critical","category":"text_matching",` +
+		`"criterion":"text_matching:bot/reply.py:is_opt_out","evidence":"e","suggestion":"s","same_as":null}],"next_action":"x"}`))
+	require.NoError(t, err)
+	require.Equal(t, CategoryTextMatching, r.Findings[0].Category)
+}

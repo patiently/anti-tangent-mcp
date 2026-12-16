@@ -82,6 +82,12 @@ const (
 	// reviewer had no rule to judge against; a fix_ladder finding on an
 	// agent-network plan needs no rule and is kept.
 	CategoryBoundaryViolation Category = "boundary_violation"
+	// CategoryTextMatching is emitted by the reviewer for added code that
+	// matches on free-form text a person or a model wrote. The server keeps it
+	// only from a call that rendered the text-matching section, and then always
+	// as critical. No controller ruling waives it: only a message the human
+	// submits clears it, and that check is the anti-tangent-guard plugin's.
+	CategoryTextMatching Category = "text_matching"
 	// CategoryMalformedEvidence is server-only. It is emitted exclusively
 	// by the validate_completion evidence-shape guard, which constructs
 	// the envelope directly without round-tripping through Parse(). It is

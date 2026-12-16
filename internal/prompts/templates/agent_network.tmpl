@@ -6,7 +6,7 @@ The controller supplied the numbered rules below. They say which work belongs in
 {{range $i, $rule := .}}{{inc $i}}. {{$rule}}
 {{end}}{{$rulesFence}}
 
-A match is any comparison, search, tokenisation, or length or shape test whose operand is reply or user text, whatever API performs it (`Regex`, `contains`, `startsWith`, `split`, `length`, equality against a literal). A check over a structured field (a consent stamp, a ZIP field, a submission record, an enum a classifier returned) is never a match. Handing the text to a model and acting on the structured value it returns is not a match either: the match is code that reads the words itself.
+{{template "match_definition"}}
 
 Judge a check by its operand, not by the API it calls. An exception a rule itself states is not a breach. Report a breach as `category: boundary_violation` with `criterion: boundary:<rule number>`, quote the offending text in `evidence`, and name the alternative in `suggestion`: the fact or id the model should be shown, the prompt sentence, or the judge rubric line. A suggestion that only says "remove this" is not enough.
 {{end}}{{define "rigidity_code"}}

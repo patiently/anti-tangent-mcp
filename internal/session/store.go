@@ -137,6 +137,69 @@ func (s *Store) SetDispatch(id, tier string, plan []verdict.EvidencePlanEntry) b
 	return true
 }
 
+// SetAgentCode marks the session's task as agent code.
+func (s *Store) SetAgentCode(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok {
+		return false
+	}
+	sess.AgentCode = true
+	sess.LastAccessed = time.Now()
+	return true
+}
+
+// TextMatches returns the open text_matching base ids, sorted, and whether the
+// session's task is agent code. ok is false when the session does not exist.
+// It does not count as an access, so reading it for a rejected call leaves the
+// session's expiry alone.
+func (s *Store) TextMatches(id string) (open []string, agentCode, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sess, found := s.sessions[id]
+	if !found {
+		return nil, false, false
+	}
+	return openTextMatches(sess), sess.AgentCode, true
+}
+
+// UpdateTextMatches records the text_matching base ids one review raised and
+// returns the resulting open ids, sorted. replace closes every id the review
+// did not raise; pass it only for a complete review of a completion diff.
+func (s *Store) UpdateTextMatches(id string, raised []string, replace bool) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok {
+		return nil
+	}
+	if replace {
+		for base := range sess.TextMatches {
+			sess.TextMatches[base] = false
+		}
+	}
+	for _, base := range raised {
+		if sess.TextMatches == nil {
+			sess.TextMatches = map[string]bool{}
+		}
+		sess.TextMatches[base] = true
+	}
+	sess.LastAccessed = time.Now()
+	return openTextMatches(sess)
+}
+
+func openTextMatches(sess *Session) []string {
+	open := make([]string, 0, len(sess.TextMatches))
+	for base, isOpen := range sess.TextMatches {
+		if isOpen {
+			open = append(open, base)
+		}
+	}
+	sort.Strings(open)
+	return open
+}
+
 // EvictExpired removes sessions whose LastAccessed is older than now - ttl.
 // Returns the number of sessions evicted. Intended to be called periodically
 // from a background goroutine.
@@ -176,6 +239,8 @@ type ReviewState struct {
 	OverBuildingAnswered bool
 	// CodesceneEventKey mirrors Session.CodesceneEventKey.
 	CodesceneEventKey string
+	// TextMatchIDs holds every base id in Session.TextMatches, open or closed.
+	TextMatchIDs map[string]bool
 }
 
 // ReviewState returns a copy of the session's review state.
@@ -198,6 +263,10 @@ func (s *Store) ReviewState(id string) (ReviewState, bool) {
 		CodesceneSkipReported: sess.CodesceneSkipReported,
 		OverBuildingAnswered:  sess.OverBuildingAnswered,
 		CodesceneEventKey:     sess.CodesceneEventKey,
+		TextMatchIDs:          make(map[string]bool, len(sess.TextMatches)),
+	}
+	for base := range sess.TextMatches {
+		st.TextMatchIDs[base] = true
 	}
 	for k := range sess.IssuedIDs {
 		st.IssuedIDs[k] = true

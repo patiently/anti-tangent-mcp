@@ -285,6 +285,7 @@ var countedCriteria = map[string]bool{
 	"plan_run_id":                  true,
 	"tier_underprovisioned":        true,
 	"ac_evidence_unmatched":        true,
+	"agent_code_undeclared":        true,
 }
 
 // CountedCriterion reports whether key, already lower-cased and trimmed, is a
