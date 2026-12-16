@@ -2520,17 +2520,10 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 
 	if args.SpecPath != "" {
 		var serr error
-		specText, specSrc, serr = resolveFileInput(
-			args.SpecPath, h.deps.Cfg.PlanRoots, h.deps.Cfg.SecretGate, h.deps.Cfg.PlanMaxPayloadBytes)
-		// A spec over the cap alone reports its size to the payload check
-		// below, which then returns the too-large response.
-		if serr != nil && !errors.Is(serr, errTooLarge) {
+		specText, specSrc, serr = h.resolveSpec(args.SpecPath)
+		if serr != nil {
 			logOutcome = "spec_path_error"
-			return nil, verdict.PlanResult{}, fmt.Errorf("spec_path: %w", serr)
-		}
-		if serr == nil && strings.TrimSpace(specText) == "" {
-			logOutcome = "spec_path_error"
-			return nil, verdict.PlanResult{}, errors.New("spec_path: file is empty")
+			return nil, verdict.PlanResult{}, serr
 		}
 	}
 
@@ -2992,6 +2985,23 @@ type renderPlanReviewInputs struct {
 	// whole, never to a chunk prompt.
 	SpecPath string
 	SpecText string
+}
+
+// resolveSpec reads the spec a plan implements. A spec over the plan cap
+// alone returns no text and no error but its size in the source, which the
+// caller's payload check then turns into the too-large response.
+func (h *handlers) resolveSpec(path string) (string, fileSource, error) {
+	text, src, err := resolveFileInput(path, h.deps.Cfg.PlanRoots, h.deps.Cfg.SecretGate, h.deps.Cfg.PlanMaxPayloadBytes)
+	if errors.Is(err, errTooLarge) {
+		return "", src, nil
+	}
+	if err != nil {
+		return "", src, fmt.Errorf("spec_path: %w", err)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", src, errors.New("spec_path: file is empty")
+	}
+	return text, src, nil
 }
 
 // tierTasks lists the tasks declared on a tier below frontier.

@@ -73,6 +73,7 @@ func TestValidatePlan_SpecPathErrors(t *testing.T) {
 	}{
 		{"relative", func(*testing.T, *handlers) string { return "spec.md" }},
 		{"missing", func(*testing.T, *handlers) string { return dir + "/missing.md" }},
+		{"unreadable directory", func(*testing.T, *handlers) string { return dir }},
 		{"empty", func(t *testing.T, _ *handlers) string { return writeFile(t, dir, "empty.md", "") }},
 		{"whitespace only", func(t *testing.T, _ *handlers) string { return writeFile(t, dir, "ws.md", " \n\t\n") }},
 		{"out of roots", func(t *testing.T, h *handlers) string {
