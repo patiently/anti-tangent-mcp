@@ -88,26 +88,25 @@ without the old one's findings and rulings.
 
 Needs anti-tangent-mcp 0.35.0+ and, if installed, `anti-tangent-guard` 0.10.0+.
 
-A spec-driven run (core §1) is one task unless you split it. After reading the spec and the
-code, split when both hold: its parts can be built and checked separately
+A spec-driven run (core §1) is one task unless split. After reading the spec and code, split when both hold: its parts can be built and checked separately
 (disjoint files, or a layer another needs), and it pays: 6+ acceptance criteria, or one
 part earns a lower tier than the rest. A spec's optional `## Implementation outline`
 (authoring.md §3.12) is a proposal you may change. Tell the human the decision and why in one line.
 
-**Plan file.** Write `<the spec's date and topic>-plan.md` beside the spec. It opens with the
+**Plan file.** Write `<spec date and topic>-plan.md` beside the spec. It opens with the
 criterion → task mapping: exactly one task owns each spec criterion, and a task may add its own.
 Then the comment-policy pointer line (authoring.md §3.9), then one `### Task N:` block per part
 (§3.1 shape) with the §3.12 headers `**Depends on:**` and `**Tier:**`. Call `validate_plan` with
 `plan_path`, `spec_path` (absolute) and `repo_root` until it passes (§5.1). Commit it.
 
-**Waves.** A wave is every task whose dependencies are done. Dispatch it as parallel subagent
-calls in one message; run the full suite before the next wave. The tasks share the worktree,
+**Waves.** A wave is every task whose dependencies are done: dispatch it as parallel subagent calls in
+one message; run the full suite before the next wave. Tasks share the worktree,
 branch and index. Each prompt carries the §4.2 clause,
 `dispatch_tier`, `plan_run_id`, `task_index` and these rules:
 
 - Commit only your Files, by pathspec: `git add -- <Files> && git commit -m "…" -- <Files>`. A
-  bare commit takes another task's staged files. If git's index lock fails it, retry.
-- If you need a file outside your Files, stop and report.
+  bare commit takes another task's staged files. Retry if git's index lock fails.
+- For a file outside your Files, stop and report.
 - If a test or build fails in files you do not own, another task may be mid-edit. Do not fix it:
   test in a throwaway worktree of `HEAD` with only your changes, submit that output as evidence
   and report the failure.
@@ -115,16 +114,16 @@ branch and index. Each prompt carries the §4.2 clause,
 **Task list.** Mirror the run, split or not, in the host's task list (Claude Code: `TaskCreate`).
 
 - **One entry per plan task,** with `addBlockedBy` from `Depends on:`. It is `in_progress` from
-  dispatch until you accept its envelope. Its `owner` is the subagent's name; its metadata holds
+  dispatch until you accept its envelope. `owner` is the subagent's name; its metadata holds
   `tier`, `model`, `files` and, once reported, `anti_tangent_session_id`.
 - **Two gates:** "Full test suite and integration check", blocked by every task, then "Review and
   open the pull request" (in the sandbox, `/review-now finishup`), blocked by the first. Mark a
-  gate `in_progress` once its blockers close, before you work on it. If you dispatch
+  gate `in_progress` once its blockers close, before working on it. If you dispatch
   implementers for it, store the last one's session id as the gate's `anti_tangent_session_id`
   before closing it.
 
-Once closed, the guard says to reopen a gate that skipped these steps or a task lacking its stored
-session's passing or overridden review. A lightweight dispatch has no id: run it in the foreground, or use the full clause.
+The guard acts only after a close: with a stored id it says to reopen a task lacking that session's
+passing or overridden review. It cannot see a missing id, so storing it is your job. A lightweight dispatch has no id: run it in the foreground, or use the full clause.
 
 **Report.** After the last task, call `plan_run_report`. The pull request carries
 `anti-tangent-plan-run:`, no session lines (outcome.md).
@@ -137,7 +136,7 @@ session's passing or overridden review. A lightweight dispatch has no id: run it
 - `redispatch_tier` on one task: redispatch it alone, one tier up. Its dependents wait;
   the rest continue.
 - The suite fails after a wave: attribute it by the failing files and redispatch that task with the
-  failure, same tier. If you cannot, stop and ask the human.
+  failure, same tier. Failing that, ask the human.
 
 ### Agent code and human overrides
 
