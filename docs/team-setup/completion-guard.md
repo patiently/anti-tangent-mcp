@@ -27,7 +27,8 @@ findings — or remove/rewrite the flagged comment — re-run
 `validate_completion`, then re-close. A `verdict: fail` whose only critical or
 major findings are `text_matching` ones the human overrode is let through; if
 the task was reopened, `validate_completion` has to run again before the
-re-close, and its `fail` is then accepted.
+re-close, and its `fail` is then accepted; a pasted copy of a review from
+before the reopen is not.
 
 That scan is narrower than the comment policy it enforces (§4.4 of
 [`implementer.md`](../protocol/implementer.md)): a small fixed pattern set covering full-line, trailing,
@@ -69,6 +70,7 @@ README for what the write-time scanner can and cannot see.
 `git push` and `gh pr create` while a `text_matching` finding of an
 `agent_code` task is open and the human has not submitted
 `allow text-matching <id>: <reason>` in the main session. Requires a server
-≥ 0.34.0; with an older one nothing is ever open. Kill switch:
+≥ 0.34.0; with an older one nothing is ever open. A failure of the hook itself
+(no `python3`, an unreadable transcript, a malformed payload) allows the command. Kill switch:
 `ANTI_TANGENT_TEXT_MATCH_GUARD=0`, which turns off this hook alone. What it
 cannot see is listed under "Ship gate" in the guard plugin's README.

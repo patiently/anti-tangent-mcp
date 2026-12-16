@@ -8,10 +8,17 @@ set -uo pipefail
 
 [[ "${ANTI_TANGENT_TEXT_MATCH_GUARD:-1}" == "0" ]] && exit 0
 
-# This runs before every Bash call, so a payload that names neither gated
-# subcommand leaves here, before Python starts or a trace line is written.
+# This runs before every Bash call, so a payload that cannot name a gated
+# subcommand leaves here, before Python starts or a trace line is written. The
+# shell joins a word across quotes, backslashes and line continuations, so the
+# names are looked for with those taken out of the JSON text. A \u00xx escape
+# can spell any of these characters, so a payload holding one is not skipped.
 ATG_INPUT="$(cat)"
-[[ "$ATG_INPUT" == *push* || "$ATG_INPUT" == *create* ]] || exit 0
+ATG_JOINED=$(printf '%s' "$ATG_INPUT" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g")
+case "$ATG_INPUT$ATG_JOINED" in
+    *push* | *create* | *'\u00'*) ;;
+    *) exit 0 ;;
+esac
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 TRACE_LOG="${ANTI_TANGENT_GUARD_TRACE_LOG:-/tmp/claude-hooks/anti-tangent-guard.log}"

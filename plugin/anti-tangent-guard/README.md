@@ -95,7 +95,8 @@ gate becomes visible from the controller's own transcript). It blocks
    `human_override_required` list (the server answers so once the session has
    expired), the `fail` stands. A task that was reopened needs a new
    `validate_completion` call before the re-close, as any reopened task does;
-   its `fail` is then let through.
+   its `fail` is then let through. The call may be a subagent's whose block was
+   pasted, but a pasted copy of a review from before the reopen does not count.
 3. **The evidence that call submitted adds comment lines carrying change
    history.** A scan of added lines — from the submitted diff, or from git
    for a completion that submits `final_files` — detects comments matching a
@@ -492,17 +493,19 @@ human has not overridden. Such findings exist only in tasks whose `validate_task
 or later: an older server never reports an open finding.
 
 **Which commands.** The command is split at `;`, `&`, `&&`, `||`, `|`, parentheses and newlines,
-with quoted text left whole. Leading `VAR=value` words and shell words such as `if` and `then`
+with quoted text left whole and shell comments dropped. Leading `VAR=value` words and shell words such as `if` and `then`
 are skipped, and so are options before the subcommand, with the values they take
 (`git -C <dir> push`, `gh -R <repo> pr create`). A command that cannot be tokenised is split
-without regard to quotes, and a heredoc line that reads `git push` counts: both only cause a
-check, and a check refuses only when a finding is open.
+without regard to quotes, a heredoc line that reads `git push` counts, and comments stay in a
+command that has a heredoc, or that follow an expansion too involved for the hook to find its end:
+each only causes a check, and a check refuses only when a finding is open. Python starts only for a
+command that could name `push` or `create` once its quotes and backslashes are taken out.
 
 **What is open.** The hook reads the main session's transcript and every transcript in its
 `subagents/` directory. For each anti-tangent `session_id` it takes the latest `check_progress`
-or `validate_completion` result that lists `human_override_required`; the ids there are open. A
-session is ignored once a later `validate_task_spec` with the same `task_title` opened a
-different session.
+or `validate_completion` result that lists `human_override_required`; the ids there are open.
+When several results share the latest timestamp, an id any of them lists is open. A session is
+ignored once a later `validate_task_spec` with the same `task_title` opened a different session.
 
 **How a human overrides one.** Submit this on a line of its own, in the main session:
 

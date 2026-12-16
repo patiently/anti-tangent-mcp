@@ -213,6 +213,9 @@ except Exception:
 
 last_inprogress = -1
 first_inprogress = -1
+# A reopen is an in_progress after a completed. reopened_at keeps the timestamp
+# of the last one, None when the task was never reopened.
+closed, reopened_at = False, None
 errored_idx = []             # (idx) of validate_completion calls whose result was a tool error
 called_idx, texts, lite_idx = [], [], []   # (idx) of direct calls; (idx, text) of tool_result chunks; (idx) of lightweight markers
 protocol_idx = []            # (idx) of validate_task_spec calls and full-clause dispatches: this is a protocol task
@@ -258,6 +261,10 @@ for idx, line in enumerate(lines):
                         if first_inprogress < 0:
                             first_inprogress = idx
                         last_inprogress = idx
+                        if closed:
+                            closed, reopened_at = False, str(entry.get("timestamp"))
+                    elif tid == task_id and inp.get("status") == "completed":
+                        closed = True
                 elif name == "mcp__anti-tangent__validate_task_spec":
                     protocol_idx.append(idx)
                 elif name in ("Agent", "Task"):
@@ -686,6 +693,7 @@ if in_window_completions and os.environ.get("ATG_COMMENT_GUARD", "1") != "0":
 print(json.dumps({"error": False, "called": called, "call_errored": call_errored,
                   "block_found": bool(qualifying), "verdict": verdict,
                   "verdict_session": verdict_session,
+                  "reopened_at": reopened_at,
                   "no_session": no_session, "lite_marker": lite_marker,
                   "protocol_task": protocol_task,
                   "comment_violations": comment_violations,
@@ -722,11 +730,16 @@ trace "$TASK_ID" "parsed" "called=$CALLED block=$BLOCK verdict=$VERDICT no_sessi
 # The server cannot see a human override, so it answers an overridden
 # text_matching finding with verdict fail for as long as the session lives. The
 # review's findings and the override are read from the transcripts by the ship
-# gate's own reader. Any failure of it leaves the verdict as it is.
+# gate's own reader. Any failure of it leaves the verdict as it is. A pasted
+# block says nothing about when its review ran, so a reopened task hands over the
+# time of the reopen, which the review has to be later than.
 RECLOSE_WHEN="the verdict is pass"
 VERDICT_SESSION=$(echo "$RESULT" | jq -r '.verdict_session // ""')
+OVERRIDE_ARGS=("$TRANSCRIPT" "$VERDICT_SESSION")
+REOPENED_AT=$(echo "$RESULT" | jq -r '.reopened_at // ""')
+[[ -n "$REOPENED_AT" ]] && OVERRIDE_ARGS+=("$REOPENED_AT")
 if [[ "$COMPLETION_GUARD" != "0" && "$VERDICT" == "fail" && -n "$VERDICT_SESSION" ]] &&
-    OVERRIDES=$(python3 -I -B "$PLUGIN_ROOT/hooks/check_ship.py" "$TRANSCRIPT" "$VERDICT_SESSION" 2>/dev/null); then
+    OVERRIDES=$(python3 -I -B "$PLUGIN_ROOT/hooks/check_ship.py" "${OVERRIDE_ARGS[@]}" 2>/dev/null); then
     VERDICT="fail-overridden"
     RECLOSE_WHEN="only the overridden text_matching finding(s) keep the verdict at fail"
     while IFS=$'\t' read -r ev detail; do

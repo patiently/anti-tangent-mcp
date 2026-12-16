@@ -16,9 +16,10 @@ main session's says which are overridden. Inside a subagent, transcript_path is
 already the parent's.
 
 check-task-complete asks the same question about one session with
-`check_ship.py <main transcript> <session_id>`: exit 0 when human overrides
-cover everything that session's last validate_completion blocks on, with one
-"override" line each, and 1 when they do not.
+`check_ship.py <main transcript> <session_id> [<reopened at>]`: exit 0 when
+human overrides cover everything that session's last validate_completion blocks
+on, with one "override" line each, and 1 when they do not. With a third
+argument, the time the task was reopened, a review from before it does not count.
 
 Records are ordered by their timestamp and never by line: a subagent's file and
 the main one grow at the same time.
@@ -55,6 +56,23 @@ SHELL_WORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 GH_VALUE_OPTIONS = {"-R", "--repo"}
 
+# Matches a shell comment, as the only named group, or a stretch of text a
+# comment cannot start in. Bash starts one at an unquoted # that begins a word,
+# which one straight after a ) may not: $(date)#b is a single word.
+# An expansion or quoted string this cannot follow to its end, such as a command
+# substitution with quotes of its own inside double quotes, matches through the
+# end of the command, so what comes after it is kept and checked.
+SHELL_COMMENT = re.compile(r"""
+    \\[\s\S]                                                       # an escaped character
+  | \$'(?:\\[\s\S]|[^'\\])*'                                      # $'...', where \' is text
+  | '[^']*'
+  | "(?:\\[\s\S]|\$\([^"'`()\#]*\)|\$(?!\()|[^"\\`$])*"
+  | `[^`]*`
+  | \$\{[^\s{}'"`\\]*\}
+  | (?:['"`]|\$\{)[\s\S]*
+  | (?<![^ \t\n;&|(])(?<!\\[\s\S])(?P<comment>\#[^\n]*)
+""", re.VERBOSE)
+
 FINDING_ID = re.compile(r"(f_[0-9a-f]{8})(?:-\d+)?")
 OVERRIDE_LINE = re.compile(OVERRIDE_PHRASE + r" (f_[0-9a-f]{8})(?:-\d+)?:\s*(\S.*)")
 HUMAN_PROMPT_SOURCES = ("typed", "queued", "suggestion_accepted")
@@ -87,13 +105,22 @@ Spec = collections.namedtuple("Spec", "at session title")
 Override = collections.namedtuple("Override", "at id reason")
 
 
+def without_comments(command):
+    """Return command without its shell comments. One with a heredoc is returned
+    whole, because a # in the heredoc's text starts no comment."""
+    if "<<" in command:
+        return command
+    return SHELL_COMMENT.sub(lambda match: "" if match.group("comment") else match.group(), command)
+
+
 def split_parts(command):
     """Return the command's parts, each a list of words, split at the shell's
-    operators. Quoted operators are text. A quoted word made only of operator
+    operators. Quoted operators are text and comments are dropped. A quoted word made only of operator
     characters is taken for an operator, and a command shlex cannot tokenise is
     split without regard to quotes: both err toward checking a command, which
     is only refused when an id is open."""
-    command = command.replace("\\\n", "")
+    # Comments go first: a backslash at the end of one continues nothing.
+    command = without_comments(command).replace("\\\n", "")
     lexer = shlex.shlex(command, posix=True, punctuation_chars=OPERATORS)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -280,6 +307,13 @@ class Transcripts:
         elif call["name"] == COMPLETION_TOOL:
             self.unlisted_completions.append((at or EARLIEST, session))
 
+    @staticmethod
+    def latest(reviews):
+        """Return the most recent of reviews, more than one when their times
+        are equal: nothing says which of those came last."""
+        last = max((review.at for review in reviews), default=None)
+        return [review for review in reviews if review.at == last]
+
     def superseded(self, session):
         """Report whether a later task of the same title replaced session."""
         own = [spec for spec in self.specs if spec.session == session]
@@ -288,15 +322,11 @@ class Transcripts:
 
     def open_ids(self):
         """Return the base ids open in the latest review of each session."""
-        latest = {}
+        by_session = collections.defaultdict(list)
         for review in self.reviews:
-            if review.session not in latest or review.at >= latest[review.session].at:
-                latest[review.session] = review
-        ids = set()
-        for session, review in latest.items():
-            if not self.superseded(session):
-                ids |= review.ids
-        return sorted(ids)
+            by_session[review.session].append(review)
+        return sorted({finding for session, reviews in by_session.items() if not self.superseded(session)
+                       for review in self.latest(reviews) for finding in review.ids})
 
     def override_for(self, finding):
         """Return the latest override of finding the human submitted after a
@@ -305,20 +335,22 @@ class Transcripts:
         valid = [o for o in self.overrides if o.id == finding and o.at > first]
         return max(valid, key=lambda o: o.at) if valid else None
 
-    def completion_overrides(self, session):
+    def completion_overrides(self, session, reopened=None):
         """Return the override of each id open in session when overrides cover
         everything its last validate_completion blocks on, and {} when another
-        critical or major finding, or an id without an override, remains, or
-        when that last result does not say which ids are open."""
-        own = sorted((review for review in self.reviews if review.session == session), key=lambda r: r.at)
-        completions = [review for review in own if review.tool == COMPLETION_TOOL]
-        if not completions or any(
+        critical or major finding, or an id without an override, remains, when
+        that last result does not say which ids are open, or when it is not
+        later than reopened."""
+        own = [review for review in self.reviews if review.session == session]
+        completions = self.latest([review for review in own if review.tool == COMPLETION_TOOL])
+        if not completions or (reopened and completions[0].at <= reopened) or any(
                 isinstance(item, dict) and item.get("severity") in ("critical", "major")
-                and item.get("category") != "text_matching" for item in completions[-1].findings):
+                and item.get("category") != "text_matching" for review in completions for item in review.findings):
             return {}
-        if any(lost == session and at >= completions[-1].at for at, lost in self.unlisted_completions):
+        if any(lost == session and at >= completions[0].at for at, lost in self.unlisted_completions):
             return {}
-        overrides = {finding: self.override_for(finding) for finding in sorted(own[-1].ids)}
+        listed = {finding for review in self.latest(own) for finding in review.ids}
+        overrides = {finding: self.override_for(finding) for finding in sorted(listed)}
         return overrides if all(overrides.values()) else {}
 
     def evidence_for(self, finding):
@@ -358,10 +390,14 @@ def read_transcripts(main_path):
     return transcripts
 
 
-def check_close(main_path, session):
-    """Return 0 when overrides cover session's failed completion, else 1."""
+def check_close(main_path, session, *reopened_at):
+    """Return 0 when overrides cover session's failed completion, else 1. A
+    reopen time that does not parse leaves nothing to compare with, so it is 1."""
+    reopened = timestamp({"timestamp": reopened_at[0]}) if reopened_at else None
+    if reopened_at and reopened is None:
+        return 1
     try:
-        overrides = read_transcripts(main_path).completion_overrides(session)
+        overrides = read_transcripts(main_path).completion_overrides(session, reopened)
     except OSError:
         return 1
     for finding, override in overrides.items():
@@ -403,8 +439,8 @@ def main():
     # A reason can hold any character, and the locale may not be UTF-8.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    if len(sys.argv) == 3:
-        return check_close(sys.argv[1], sys.argv[2])
+    if len(sys.argv) in (3, 4):
+        return check_close(*sys.argv[1:])
     try:
         data = json.load(sys.stdin)
     except ValueError:
