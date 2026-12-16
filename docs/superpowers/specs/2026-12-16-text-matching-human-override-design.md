@@ -134,9 +134,10 @@ to happen in the `anti-tangent-guard` plugin.
      it is the non-error `tool_result` of an assistant `tool_use` of an anti-tangent tool. When the
      inline content is a pointer to a persisted file, the record's top-level `toolUseResult` is
      read. A result or line that does not parse is skipped, as no information.
-   - **Open ids.** For each `session_id`, the hook takes the latest `check_progress` or
-     `validate_completion` result that has the `human_override_required` key. The ids it lists are
-     open.
+   - **Open ids.** An id is open once a `check_progress` or `validate_completion` result lists it
+     under `human_override_required`. It closes when a review on the same `session_id`, called after
+     that result returned, no longer lists it. A review called earlier may have run before the id was
+     raised, so it closes nothing, however late its own result came back.
    - **Superseded sessions.** A session is ignored once a later successful `validate_task_spec` in
      the same transcripts, with the same `task_title` (trimmed) and `agent_code: true`, returned a different `session_id`.
      One without the flag is never checked for text matching, so it replaces nothing.
@@ -151,8 +152,8 @@ to happen in the `anti-tangent-guard` plugin.
      One whole line of the message, trimmed, must read `allow text-matching <id>: <reason>` with a
      non-empty reason. Its timestamp must be later than the first review result that listed the id.
      It covers that id's base form (no `-n` suffix) and every suffix of it.
-   - **Order.** "Latest", "later" and "first" compare record `timestamp`s; line order means nothing
-     across files. When results tie for the latest, an id any of them lists is open.
+   - **Order.** "Later" and "first" compare record `timestamp`s; line order means nothing across files.
+     A tie, or a call or result without a usable timestamp, closes nothing.
    - **Decision.** When every open id has an override, the command is allowed, with one trace line
      per override used: the id and the reason, with control characters and the field separator
      removed and the reason cut to 200 characters. Otherwise it exits 2 and refuses, listing each id
@@ -364,7 +365,8 @@ without an override the human submitted.
   - **Allow** a repeat `<id>-2` under an override for `<id>`, and an override typed as `<id>-2` for
     `<id>`.
   - **Refuse** when another id is open, naming it.
-  - **Allow** when the latest review result for that session that has the key no longer lists the id.
+  - **Allow** when a review for that session, called after the id was listed, has the key and no longer
+    lists the id; **refuse** when that review was called before the id was listed.
   - **Refuse** when a later result for that session lacks the key.
   - **Refuse** when the id is open only in a `subagents/` transcript.
   - **Allow** when a later successful `validate_task_spec` with the same `task_title` and
