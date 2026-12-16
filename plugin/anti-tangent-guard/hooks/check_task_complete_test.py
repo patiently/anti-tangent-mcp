@@ -35,13 +35,20 @@ def user(text):
     return {"type": "user", "message": {"role": "user", "content": text}}
 
 
+def wrapped(text):
+    """A background report as the harness delivers it: no line break inside the result tags."""
+    return ("<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n"
+            "<summary>Agent \"Implement task\" finished</summary>\n"
+            f"<result>{text}</result>\n<usage><tool_uses>3</tool_uses></usage>\n</task-notification>")
+
+
 def notification(text):
-    return {**user(f"<task-notification>\n{text}</task-notification>"), "origin": {"kind": "task-notification"}}
+    return {**user(wrapped(text)), "origin": {"kind": "task-notification"}}
 
 
 def queued(text, kind="task-notification"):
     return {"type": "attachment", "attachment": {
-        "type": "queued_command", "prompt": text, "origin": {"kind": kind}}}
+        "type": "queued_command", "prompt": wrapped(text), "origin": {"kind": kind}}}
 
 
 def metadata(value):
@@ -82,6 +89,8 @@ class CheckTaskCompleteTest(unittest.TestCase):
                        "tool_input": {"taskId": TASK, "status": "completed", **metadata(stored)}}
             proc = subprocess.run(["bash", HOOK], input=json.dumps(payload), capture_output=True,
                                   text=True, env={**clean, **env}, timeout=60)
+            with open(clean["ANTI_TANGENT_GUARD_TRACE_LOG"]) as f:
+                self.trace = f.read()
         return proc.returncode, proc.stderr
 
     def assert_allowed(self, entries, stored=UNSET, **env):
@@ -113,6 +122,18 @@ class CheckTaskCompleteTest(unittest.TestCase):
             with self.subTest(route):
                 self.assert_blocked("TASK CLOSED ON A FAILED", [*entries, report(envelope("S2"))], "S1")
         self.assert_allowed([report(envelope("S1", "fail")), notification(envelope("S1"))], "S1")
+
+    def test_a_background_report_that_is_only_the_envelope_is_read(self):
+        def bare(verdict):
+            return ("anti-tangent envelope\n  tool:          validate_completion\n"
+                    f"  verdict:       {verdict}\n  session_id:    S1")
+        for route, deliver in {"notification": notification, "queued": queued}.items():
+            with self.subTest(route, verdict="pass"):
+                self.assert_allowed([deliver(bare("pass"))], "S1")
+                self.assertRegex(self.trace, r"parsed \| .*verdict=pass .*expected=S1\n")
+            with self.subTest(route, verdict="later fail"):
+                self.assert_blocked("TASK CLOSED ON A FAILED",
+                                    [report(envelope("S1")), deliver(bare("fail"))], "S1")
 
     def test_envelope_in_an_ordinary_message_does_not_count(self):
         for route, entry in {"user": user(envelope("S1")), "queued": queued(envelope("S1"), "human")}.items():

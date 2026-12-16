@@ -298,6 +298,8 @@ def counts_for_task(block):
     sm = SESSION_RE.search(block)
     return sm is not None and sm.group(1) == expected
 
+RESULT_OPEN_RE = re.compile(r"(?m)^<result>")
+
 def background_report(entry):
     """The text of a background subagent report, or "" for any other entry.
 
@@ -316,7 +318,14 @@ def background_report(entry):
     origin = source.get("origin")
     if not isinstance(origin, dict) or origin.get("kind") != "task-notification":
         return ""
-    return text if isinstance(text, str) else ""
+    if not isinstance(text, str):
+        return ""
+    # The harness writes the report between <result> tags with no line break,
+    # so its first and last lines share a line with a tag. Every pattern that
+    # reads an envelope matches whole lines.
+    text = RESULT_OPEN_RE.sub("<result>\n", text, count=1)
+    head, tag, tail = text.rpartition("</result>")
+    return head + "\n" + tag + tail if tag else text
 
 for idx, line in enumerate(lines):
     try: entry = json.loads(line)
@@ -800,7 +809,7 @@ LITE_MARKER=$(echo "$RESULT" | jq -r '.lite_marker // false')
 CALL_ERRORED=$(echo "$RESULT" | jq -r '.call_errored // false')
 PROTOCOL_TASK=$(echo "$RESULT" | jq -r '.protocol_task // false')
 EXPECTED=$(echo "$RESULT" | jq -r '.expected // ""')
-trace "$TASK_ID" "parsed" "called=$CALLED block=$BLOCK verdict=$VERDICT no_session=$NO_SESSION lite=$LITE_MARKER"
+trace "$TASK_ID" "parsed" "called=$CALLED block=$BLOCK verdict=$VERDICT no_session=$NO_SESSION lite=$LITE_MARKER expected=${EXPECTED:--}"
 
 # Recorded unconditionally, before any block/pass branch below, so a broken
 # comment-scan import is visible in the trace log whether the close goes on
