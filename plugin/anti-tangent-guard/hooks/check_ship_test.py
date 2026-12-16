@@ -37,8 +37,8 @@ def review(minute, ids, session="s1", tool="check_progress", findings=None, drop
     return call(minute, tool, {"session_id": session}, envelope, persisted, error)
 
 
-def spec(minute, session, title="Route the reply", error=False):
-    return call(minute, "validate_task_spec", {"task_title": title, "goal": "g"},
+def spec(minute, session, title="Route the reply", error=False, **given):
+    return call(minute, "validate_task_spec", {"task_title": title, "goal": "g", **given},
                 {"tool": "validate_task_spec", "session_id": session, "verdict": "pass", "findings": []}, False, error)
 
 
@@ -235,11 +235,17 @@ class CheckShipTest(unittest.TestCase):
 
     def test_superseded_session(self):
         def after(*later):
-            return self.run_hook(spec(1, "s1"), review(2, [ID]), *later)
-        self.assert_allowed(after(spec(3, "s2", title=" Route the reply ")))
-        self.assert_refused(after(spec(3, "s2", title="Another task")))
-        self.assert_refused(after(spec(3, "s2", error=True)))
-        self.assert_refused(after(spec(0, "s0")))
+            return self.run_hook(spec(1, "s1", agent_code=True), review(2, [ID]), *later)
+        self.assert_allowed(after(spec(3, "s2", title=" Route the reply ", agent_code=True)))
+        for name, later in {
+            "another title": spec(3, "s2", title="Another task", agent_code=True),
+            "a failed call": spec(3, "s2", error=True, agent_code=True),
+            "an earlier session": spec(0, "s0", agent_code=True),
+            "agent_code absent": spec(3, "s2"),
+            "agent_code false": spec(3, "s2", agent_code=False),
+        }.items():
+            with self.subTest(name):
+                self.assert_refused(after(later))
 
     def test_persisted_result_is_read_from_the_record(self):
         self.assert_refused(self.run_hook(review(1, [ID], persisted=True)))

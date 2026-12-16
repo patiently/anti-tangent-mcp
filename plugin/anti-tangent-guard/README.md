@@ -505,7 +505,8 @@ command that could name `push` or `create` once its quotes and backslashes are t
 `subagents/` directory. For each anti-tangent `session_id` it takes the latest `check_progress`
 or `validate_completion` result that lists `human_override_required`; the ids there are open.
 When several results share the latest timestamp, an id any of them lists is open. A session is
-ignored once a later `validate_task_spec` with the same `task_title` opened a different session.
+ignored once a later `validate_task_spec` with the same `task_title` and `agent_code: true` opened
+a different session.
 
 **How a human overrides one.** Submit this on a line of its own, in the main session:
 
@@ -531,18 +532,21 @@ never sees it and keeps listing the id.
 - It does not read a review result that Claude Code stored as a pointer to a file when the record
   has no `toolUseResult` holding the full text.
 - A `validate_completion` whose diff leaves the matcher's file out closes the finding.
-- When a task is dispatched again, the old session's findings stop counting as soon as the new
-  session exists, so nothing blocks until the new one is reviewed. If the new session was opened
-  without `agent_code: true`, it is never checked for text matching, so the old finding stays
-  cleared for good.
+- When a task is dispatched again with `agent_code: true`, the old session's findings stop
+  counting as soon as the new session exists, so nothing blocks until the new one is reviewed.
+- When it is dispatched again without `agent_code: true`, the new session is never checked for text
+  matching, so it replaces nothing: the old findings stay open and the push stays refused, even when
+  the matcher is gone. Dispatch it once more with the flag, or override the ids.
 - A fix made in a session with another `task_title` closes nothing: the finding closes in the
-  session that raised it, or when the task is dispatched again under the identical title.
+  session that raised it, or when the task is dispatched again under the identical title with
+  `agent_code: true`.
 - An open id refuses every `git push` and `gh pr create` in the conversation, whatever repository
   or branch it targets.
 - An id names a file and a function, not one matcher. An override therefore also covers a matcher
-  added to the same function later. Findings whose criterion names no file and function (the
-  server adds a `criterion_malformed` note) can share one id, so one override can cover
-  unrelated matchers.
+  added to the same function later. Tracked as
+  [#116](https://github.com/patiently/anti-tangent-mcp/issues/116). Findings whose
+  criterion names no file and function (the server adds a `criterion_malformed` note) can share
+  one id, so one override can cover unrelated matchers.
 - An accepted suggestion counts as yours, though a model may have written the reason. Read it
   before accepting.
 - It depends on the fields Claude Code records for a human turn. If a version records them

@@ -92,16 +92,17 @@ its words) and call mcp__anti-tangent__validate_completion with the complete
 diff in the session that raised the finding, which closes it, or stop, show the
 human the findings above, and ask for an override. A fix made in another task's
 session closes nothing: to fix it in a new session, dispatch the task again
-under the identical task_title with agent_code: true. The human overrides one by submitting its "allow
-text-matching" line, with a reason, as a message in the main session. The line
-counts only when the human submits it: writing it yourself changes nothing, and
-neither does a controller ruling.
+under the identical task_title with agent_code: true, without which the finding
+stays open. The human overrides one by submitting its "allow text-matching"
+line, with a reason, as a message in the main session. The line counts only when
+the human submits it: writing it yourself changes nothing, and neither does a
+controller ruling.
 
 Whether this gate is on is the user's setting. Do not change it. (Trace: {trace})
 """
 
 Review = collections.namedtuple("Review", "at tool session ids findings")
-Spec = collections.namedtuple("Spec", "at session title")
+Spec = collections.namedtuple("Spec", "at session title agent_code")
 Override = collections.namedtuple("Override", "at id reason")
 
 
@@ -300,7 +301,7 @@ class Transcripts:
             given = call.get("input")
             title = given.get("task_title") if isinstance(given, dict) else None
             if at is not None and isinstance(title, str):
-                self.specs.append(Spec(at, session, title.strip()))
+                self.specs.append(Spec(at, session, title.strip(), given.get("agent_code") is True))
         elif call["name"] in REVIEW_TOOLS and isinstance(envelope.get(OPEN_KEY), list):
             ids = {base_id(value) for value in envelope[OPEN_KEY]} - {""}
             self.reviews.append(Review(at or EARLIEST, call["name"], session, ids, as_list(envelope.get("findings"))))
@@ -315,9 +316,11 @@ class Transcripts:
         return [review for review in reviews if review.at == last]
 
     def superseded(self, session):
-        """Report whether a later task of the same title replaced session."""
+        """Report whether a later task of the same title, also declared as
+        agent code, replaced session. One without agent_code: true is never
+        checked for text matching, so it replaces nothing."""
         own = [spec for spec in self.specs if spec.session == session]
-        return any(other.session != session and other.title == spec.title and other.at > spec.at
+        return any(other.agent_code and other.session != session and other.title == spec.title and other.at > spec.at
                    for spec in own for other in self.specs)
 
     def open_ids(self):
