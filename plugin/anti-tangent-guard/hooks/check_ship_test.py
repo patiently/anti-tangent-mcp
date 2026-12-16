@@ -27,14 +27,15 @@ def at(minute):
 
 
 def review(minute, ids, session="s1", tool="check_progress", findings=None, drop_key=False, persisted=False, error=False,
-           verdict=None):
-    """One anti-tangent review: the assistant's call and its result."""
+           verdict=None, called=None):
+    """One anti-tangent review: the assistant's call and its result, at the
+    same minute unless called gives the call's own."""
     envelope = {"tool": tool, "session_id": session, "verdict": verdict or ("fail" if ids else "pass"),
                 "findings": findings if findings is not None else
                 [{"id": i, "category": "text_matching", "evidence": "bot/reply.py:3 matches " + i} for i in ids or []]}
     if not drop_key:
         envelope["human_override_required"] = ids
-    return call(minute, tool, {"session_id": session}, envelope, persisted, error)
+    return call(minute, tool, {"session_id": session}, envelope, persisted, error, called)
 
 
 def spec(minute, session, title="Route the reply", error=False, **given):
@@ -42,12 +43,12 @@ def spec(minute, session, title="Route the reply", error=False, **given):
                 {"tool": "validate_task_spec", "session_id": session, "verdict": "pass", "findings": []}, False, error)
 
 
-def call(minute, tool, given, envelope, persisted=False, error=False):
+def call(minute, tool, given, envelope, persisted=False, error=False, called=None):
     call_id = "toolu_%s_%d_%s" % (tool, minute, envelope["session_id"])
     text = json.dumps(envelope, indent=2)
     inline = "<persisted-output>\nOutput too large (60KB). Full output saved to: /x/y.txt\n</persisted-output>" if persisted else text
     return [
-        {"type": "assistant", "timestamp": at(minute), "message": {"role": "assistant", "content": [
+        {"type": "assistant", "timestamp": at(minute if called is None else called), "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": call_id, "name": PREFIX + tool, "input": given}]}},
         {"type": "user", "timestamp": at(minute), "toolUseResult": text, "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": call_id, "content": inline, **({"is_error": True} if error else {})}]}},
@@ -223,6 +224,21 @@ class CheckShipTest(unittest.TestCase):
         self.assert_refused(self.run_hook(clean, subagent=[opened]))
         self.assert_allowed(self.run_hook(opened, review(2, [], tool="validate_completion"), subagent=[clean]))
 
+    def test_a_review_called_before_the_id_was_listed_does_not_close_it(self):
+        opened = review(3, [ID], called=2)
+        slow = review(4, [], tool="validate_completion", called=1)
+        after = review(6, [], tool="validate_completion", called=5)
+        for name, main, subagent in (("id in the main file", opened, slow), ("id in the subagent's file", slow, opened)):
+            with self.subTest(name):
+                self.assert_refused(self.run_hook(main, subagent=[subagent]))
+                self.assert_allowed(self.run_hook(main, human(5, OVERRIDE), subagent=[subagent]))
+                self.assert_allowed(self.run_hook(main, after, subagent=[subagent]))
+
+    def test_a_review_whose_call_has_no_time_closes_nothing(self):
+        untimed = review(2, [], tool="validate_completion")
+        del untimed[0]["timestamp"]
+        self.assert_refused(self.run_hook(review(1, [ID]), untimed))
+
     def test_a_clean_session_does_not_close_anothers_id(self):
         self.assert_refused(self.run_hook(review(1, [ID]), review(2, [], session="s2")))
 
@@ -368,9 +384,10 @@ class TaskCloseTest(unittest.TestCase):
         return [{"type": "assistant", "timestamp": at(minute), "message": {"role": "assistant", "content": [
             {"type": "tool_use", "id": "t%d" % minute, "name": "TaskUpdate", "input": {"taskId": "1", "status": status}}]}}]
 
-    def completion(self, minute, ids, *extra):
+    def completion(self, minute, ids, *extra, called=None):
         findings = [{"id": i, "severity": "critical", "category": "text_matching", "evidence": "e"} for i in ids]
-        return review(minute, ids, tool="validate_completion", findings=findings + list(extra), verdict="fail")
+        return review(minute, ids, tool="validate_completion", findings=findings + list(extra), verdict="fail",
+                      called=called)
 
     BLOCK = ("DONE\n\nanti-tangent envelope\n  tool:          validate_completion\n  session_id:    s1\n"
              "  verdict:       fail\n  human_override_required: %s\n" % ID)
@@ -389,6 +406,15 @@ class TaskCloseTest(unittest.TestCase):
                 self.assertEqual((got.returncode, got.stderr), (0, ""))
                 with open(self.log, encoding="utf-8") as fh:
                     self.assertIn("override | %s SMS opt-out is a carrier rule\n" % ID, fh.read())
+
+    def test_an_overlapping_review_does_not_close_an_id_without_an_override(self):
+        opened = review(3, [OTHER], called=2)
+        slow = self.completion(4, [ID], called=1)
+        after = self.completion(6, [ID], called=5)
+        for name, main, subagent in (("id in the main file", opened, slow), ("id in the subagent's file", slow, opened)):
+            with self.subTest(name):
+                self.assertEqual(self.close(main, self.pasted(5), human(7, OVERRIDE), subagent=[subagent]).returncode, 2)
+                self.assertEqual(self.close(main, self.pasted(5), after, human(7, OVERRIDE), subagent=[subagent]).returncode, 0)
 
     def test_reopened_task_needs_a_review_from_after_the_reopen(self):
         # Closed at 4 and reopened at 5; the close under test comes last.

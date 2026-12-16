@@ -502,9 +502,12 @@ each only causes a check, and a check refuses only when a finding is open. Pytho
 command that could name `push` or `create` once its quotes and backslashes are taken out.
 
 **What is open.** The hook reads the main session's transcript and every transcript in its
-`subagents/` directory. For each anti-tangent `session_id` it takes the latest `check_progress`
-or `validate_completion` result that lists `human_override_required`; the ids there are open.
-When several results share the latest timestamp, an id any of them lists is open. A session is
+`subagents/` directory. An id is open once a `check_progress` or `validate_completion` result lists
+it under `human_override_required`. It closes when a review on the same `session_id` that was called
+after that result returned no longer lists it. Both times come from the transcript. A review called
+earlier, or whose call or result has no usable time, closes nothing: it may have run before the id
+was raised, even when its own result came back last. So when reviews on one session overlap, a fixed
+finding can stay open until one more review is run. A result without the list changes nothing. A session is
 ignored once a later `validate_task_spec` with the same `task_title` and `agent_code: true` opened
 a different session.
 

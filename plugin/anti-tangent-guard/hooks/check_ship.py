@@ -101,7 +101,8 @@ controller ruling.
 Whether this gate is on is the user's setting. Do not change it. (Trace: {trace})
 """
 
-Review = collections.namedtuple("Review", "at tool session ids findings")
+# called is when the review's tool call was made, at when its result came back.
+Review = collections.namedtuple("Review", "called at tool session ids findings")
 Spec = collections.namedtuple("Spec", "at session title agent_code")
 Override = collections.namedtuple("Override", "at id reason")
 
@@ -284,19 +285,20 @@ class Transcripts:
     def _add_block(self, entry, block, calls):
         if entry.get("type") == "assistant" and block.get("type") == "tool_use":
             if isinstance(block.get("id"), str) and str(block.get("name")).startswith(TOOL_PREFIX):
-                calls[block["id"]] = block
+                calls[block["id"]] = (timestamp(entry), block)
             return
         if entry.get("type") != "user" or block.get("type") != "tool_result" or block.get("is_error"):
             return
-        call = calls.get(block["tool_use_id"]) if isinstance(block.get("tool_use_id"), str) else None
-        if call is None:
+        made = calls.get(block["tool_use_id"]) if isinstance(block.get("tool_use_id"), str) else None
+        if made is None:
             return
+        called, call = made
         envelope = envelope_of(entry, block)
         session = envelope.get("session_id") if envelope else None
         if isinstance(session, str) and session:
-            self._add_result(timestamp(entry), call, session, envelope)
+            self._add_result(called, timestamp(entry), call, session, envelope)
 
-    def _add_result(self, at, call, session, envelope):
+    def _add_result(self, called, at, call, session, envelope):
         if call["name"] == SPEC_TOOL:
             given = call.get("input")
             title = given.get("task_title") if isinstance(given, dict) else None
@@ -304,7 +306,11 @@ class Transcripts:
                 self.specs.append(Spec(at, session, title.strip(), given.get("agent_code") is True))
         elif call["name"] in REVIEW_TOOLS and isinstance(envelope.get(OPEN_KEY), list):
             ids = {base_id(value) for value in envelope[OPEN_KEY]} - {""}
-            self.reviews.append(Review(at or EARLIEST, call["name"], session, ids, as_list(envelope.get("findings"))))
+            at = at or EARLIEST
+            # Without a usable time for both ends, the review counts as called
+            # before every other one, so it closes no id.
+            called = min(called or EARLIEST, at)
+            self.reviews.append(Review(called, at, call["name"], session, ids, as_list(envelope.get("findings"))))
         elif call["name"] == COMPLETION_TOOL:
             self.unlisted_completions.append((at or EARLIEST, session))
 
@@ -315,6 +321,15 @@ class Transcripts:
         last = max((review.at for review in reviews), default=None)
         return [review for review in reviews if review.at == last]
 
+    def open_in(self, session):
+        """Return the base ids open in session: each one a review listed, until
+        a review called after that result does not list it. One called earlier
+        may have been answered before the id was raised, however late its own
+        result came back."""
+        own = [review for review in self.reviews if review.session == session]
+        return {finding for review in own for finding in review.ids
+                if not any(other.called > review.at and finding not in other.ids for other in own)}
+
     def superseded(self, session):
         """Report whether a later task of the same title, also declared as
         agent code, replaced session. One without agent_code: true is never
@@ -324,12 +339,9 @@ class Transcripts:
                    for spec in own for other in self.specs)
 
     def open_ids(self):
-        """Return the base ids open in the latest review of each session."""
-        by_session = collections.defaultdict(list)
-        for review in self.reviews:
-            by_session[review.session].append(review)
-        return sorted({finding for session, reviews in by_session.items() if not self.superseded(session)
-                       for review in self.latest(reviews) for finding in review.ids})
+        """Return the base ids open in every session not superseded."""
+        sessions = {review.session for review in self.reviews}
+        return sorted({finding for session in sessions if not self.superseded(session) for finding in self.open_in(session)})
 
     def override_for(self, finding):
         """Return the latest override of finding the human submitted after a
@@ -344,16 +356,15 @@ class Transcripts:
         critical or major finding, or an id without an override, remains, when
         that last result does not say which ids are open, or when it is not
         later than reopened."""
-        own = [review for review in self.reviews if review.session == session]
-        completions = self.latest([review for review in own if review.tool == COMPLETION_TOOL])
+        completions = self.latest([review for review in self.reviews
+                                   if review.session == session and review.tool == COMPLETION_TOOL])
         if not completions or (reopened and completions[0].at <= reopened) or any(
                 isinstance(item, dict) and item.get("severity") in ("critical", "major")
                 and item.get("category") != "text_matching" for review in completions for item in review.findings):
             return {}
         if any(lost == session and at >= completions[0].at for at, lost in self.unlisted_completions):
             return {}
-        listed = {finding for review in self.latest(own) for finding in review.ids}
-        overrides = {finding: self.override_for(finding) for finding in sorted(listed)}
+        overrides = {finding: self.override_for(finding) for finding in sorted(self.open_in(session))}
         return overrides if all(overrides.values()) else {}
 
     def evidence_for(self, finding):
