@@ -59,3 +59,11 @@ writes. Kill switch: `ANTI_TANGENT_COMMENT_GUARD=0` — separate
 from `ANTI_TANGENT_COMPLETION_GUARD` above, and it also disables the
 completion guard's own close-time comment scan. See the guard plugin's
 README for what the write-time scanner can and cannot see.
+
+**It also installs a `PreToolUse` hook on `Bash`, `check-ship`.** It refuses
+`git push` and `gh pr create` while a `text_matching` finding of an
+`agent_code` task is open and the human has not submitted
+`allow text-matching <id>: <reason>` in the main session. Requires a server
+≥ 0.34.0; with an older one nothing is ever open. Kill switch:
+`ANTI_TANGENT_TEXT_MATCH_GUARD=0`, which turns off this hook alone. What it
+cannot see is listed under "Ship gate" in the guard plugin's README.
