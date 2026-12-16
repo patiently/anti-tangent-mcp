@@ -74,7 +74,7 @@ still misimplement; minor = nit.
 
 The controller's rule: `cheap` is for a review or CodeRabbit fix round on an open pull request, with at most 4 acceptance criteria. A plan task whose work follows an existing pattern in the repository, named in its `Context:`, may be `cheap` when it has at most 4 acceptance criteria, and is `standard` otherwise. Neither applies to work that meets the COMPLEX bar. `frontier` is for everything else. The COMPLEX bar is a named failure mode reaching a real user plus reasoning a cheaper model is weaker at: concurrency, wall-clock timing, a security boundary. `standard` sits between `cheap` and `frontier`.
 
-For each task in that list, when it needs a higher tier than the one declared — it meets the COMPLEX bar, or (for `cheap`) has more than 4 acceptance criteria, or its work needs reasoning that tier is weaker at — emit one finding in that task's findings with `category: other`, `criterion: tier_underprovisioned`, `severity: major`, `evidence` saying which part of the task needs it, and `suggestion` naming the tier it needs. Do not emit it for a task its tier can implement.
+For each task in that list, when it needs a higher tier than the one declared — it meets the COMPLEX bar, or (for `cheap`) has more than 4 acceptance criteria or is neither a fix round nor work that follows a pattern its `Context:` names, or its work needs reasoning that tier is weaker at — emit one finding in that task's findings with `category: other`, `criterion: tier_underprovisioned`, `severity: major`, `evidence` saying which part of the task needs it, and `suggestion` naming the tier it needs. Do not emit it for a task its tier can implement.
 
 ### Over-building
 

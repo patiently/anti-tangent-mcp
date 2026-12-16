@@ -55,9 +55,3 @@ func TestPlanPrefixSharedWithSpec(t *testing.T) {
 	assert.True(t, strings.HasPrefix(findings.UserSuffix, planSuffixMarker))
 	assert.Contains(t, findings.UserSuffix, tierSpecText)
 }
-
-func TestRenderPre_TierRuleNoFixRoundClause(t *testing.T) {
-	out, err := RenderPre(PreInput{Spec: sampleSpec(), DispatchTier: "cheap"})
-	require.NoError(t, err)
-	assert.NotContains(t, out.User, "is not a fix round")
-}

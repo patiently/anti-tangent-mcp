@@ -106,6 +106,7 @@ func TestValidatePlan_SpecBytesCountTowardThePayloadCap(t *testing.T) {
 	assert.Equal(t, 0, sr.calls)
 	require.NotEmpty(t, pr.PlanFindings)
 	assert.Contains(t, pr.PlanFindings[0].Evidence, "spec: 200")
+	assert.Contains(t, pr.PlanFindings[0].Suggestion, "shorten the spec, or omit spec_path")
 }
 
 func TestValidatePlan_ASpecOverTheCapAloneIsTooLarge(t *testing.T) {
@@ -193,4 +194,13 @@ func TestValidatePlan_LogLineCarriesSpecBytes(t *testing.T) {
 	h, _ := roundHandlers(t, 8, roundSingleResp("", roundTitles(1)...))
 	validatePlanRound(t, h, ValidatePlanArgs{PlanText: buildPlanWithNTasks(1), SpecPath: specFile(t, "12345")})
 	assert.Contains(t, buf.String(), `"spec_bytes":5`)
+}
+
+func TestValidatePlan_StatsCountTheSpecOnce(t *testing.T) {
+	dir := t.TempDir()
+	h, _ := roundHandlers(t, 8, roundSingleResp("", roundTitles(1)...))
+	h.deps.Stats = newStatsRecorder(t, dir)
+	plan := buildPlanWithNTasks(1)
+	validatePlanRound(t, h, ValidatePlanArgs{PlanText: plan, SpecPath: specFile(t, "12345")})
+	assert.Equal(t, len(plan)+5, readSingleEvent(t, dir).PayloadBytes)
 }

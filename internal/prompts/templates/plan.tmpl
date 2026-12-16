@@ -90,7 +90,7 @@ still misimplement; minor = nit.
 {{end}}
 {{template "tier_rule"}}
 
-For each task in that list, when it needs a higher tier than the one declared — it meets the COMPLEX bar, or (for `cheap`) has more than 4 acceptance criteria, or its work needs reasoning that tier is weaker at — emit one finding in that task's findings with `category: other`, `criterion: tier_underprovisioned`, `severity: major`, `evidence` saying which part of the task needs it, and `suggestion` naming the tier it needs. Do not emit it for a task its tier can implement.
+For each task in that list, when it needs a higher tier than the one declared — it meets the COMPLEX bar, or (for `cheap`) has more than 4 acceptance criteria or is neither a fix round nor work that follows a pattern its `Context:` names, or its work needs reasoning that tier is weaker at — emit one finding in that task's findings with `category: other`, `criterion: tier_underprovisioned`, `severity: major`, `evidence` saying which part of the task needs it, and `suggestion` naming the tier it needs. Do not emit it for a task its tier can implement.
 
 {{end -}}
 {{if .SpecText -}}

@@ -1349,6 +1349,8 @@ func validatePlanTool() *mcp.Tool {
 			"Attach only files the plan actually touches — this is by far the most expensive input the tool takes. " +
 			"Every attached byte is sent VERBATIM to the configured reviewer vendor's API (a third party), in full, on every reviewer call of the round; " +
 			"do not attach secrets, credentials, or files the repo would not otherwise send off-host. " +
+			"Optionally pass spec_path: the ABSOLUTE path to the spec the plan implements. " +
+			"The server reads it and the reviewer reports a spec criterion that no task owns. " +
 			"ANTI_TANGENT_PLAN_ROOTS bounds which directories the server will read on your behalf. " +
 			"Optionally pass repo_root (absolute) to enable the disk tier of the Create/Modify consistency check. " +
 			"After editing the plan, call again with plan_run_id set to the id the previous round returned: " +
@@ -2526,6 +2528,11 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 			return nil, verdict.PlanResult{}, serr
 		}
 	}
+	// A spec over the cap comes back with its size and no text.
+	specBytes := len(specText)
+	if specBytes == 0 {
+		specBytes = specSrc.Bytes
+	}
 
 	// repo_root resolves BEFORE any attachment is read, and a failure to
 	// resolve it is NOT fatal.
@@ -2572,7 +2579,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 				verdict:      string(pr.PlanVerdict),
 				findings:     planFindings(pr),
 				modelUsed:    h.deps.Cfg.PlanModel.String(),
-				payloadBytes: len(planText) + pkBytes,
+				payloadBytes: len(planText) + pkBytes + specBytes,
 			})
 			logOutcome, logVerdict = "context_too_large", pr.PlanVerdict
 			return planEnvelopeResult(pr, planSummaryMeta{ModelUsed: h.deps.Cfg.PlanModel.String(), Source: planSrc.String()}, nil)
@@ -2582,10 +2589,6 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 	}
 
 	planBytes := len(planText)
-	specBytes := len(specText)
-	if specBytes == 0 {
-		specBytes = specSrc.Bytes
-	}
 	if total := planBytes + pkBytes + specBytes; total > h.deps.Cfg.PlanMaxPayloadBytes {
 		pr := prependPlanDeprecation(
 			prependPlanClamp(tooLargePlanResultWithSpec(total, planBytes, pkBytes, specBytes, contextBytes, h.deps.Cfg.PlanMaxPayloadBytes), clamp),
@@ -2616,7 +2619,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 			verdict:         string(pr.PlanVerdict),
 			findings:        planFindings(pr),
 			modelUsed:       h.deps.Cfg.PlanModel.String(),
-			payloadBytes:    planBytes + pkBytes + contextBytes,
+			payloadBytes:    planBytes + pkBytes + specBytes + contextBytes,
 			tasksTotal:      tasksTotal,
 			tasksWithHeader: tasksWithHeader,
 		})
@@ -2762,7 +2765,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 			// reviewer call at all, so it sends the attached set zero times.
 			// Multiplying by reviewerCalls() here billed a 3-call chunked
 			// round's worth of attachment traffic for a round that sent none.
-			payloadBytes:    planBytes + pkBytes + contextBytes,
+			payloadBytes:    planBytes + pkBytes + specBytes + contextBytes,
 			tasksTotal:      tasksTotal,
 			tasksWithHeader: tasksWithHeader,
 		})
@@ -2839,7 +2842,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 				modelUsed:       model.String(),
 				reviewMS:        ms,
 				partial:         p.Partial,
-				payloadBytes:    planBytes + pkBytes + contextPayloadBytes,
+				payloadBytes:    planBytes + pkBytes + specBytes + contextPayloadBytes,
 				tasksTotal:      tasksTotal,
 				tasksWithHeader: tasksWithHeader,
 				checklistItems:  len(p.CodebaseReferenceChecklist),
@@ -2890,7 +2893,7 @@ func (h *handlers) ValidatePlan(ctx context.Context, _ *mcp.CallToolRequest, arg
 		modelUsed:       modelUsed,
 		reviewMS:        ms,
 		partial:         pr.Partial,
-		payloadBytes:    planBytes + pkBytes + contextPayloadBytes,
+		payloadBytes:    planBytes + pkBytes + specBytes + contextPayloadBytes,
 		tasksTotal:      tasksTotal,
 		tasksWithHeader: tasksWithHeader,
 		checklistItems:  len(pr.CodebaseReferenceChecklist),
@@ -3256,11 +3259,15 @@ func tooLargePlanResult(total, planBytes, pkBytes, contextBytes, limit int) verd
 }
 
 // tooLargePlanResultWithSpec is tooLargePlanResult for a call that also
-// carries a spec; the evidence names the spec's size only when there is one.
+// carries a spec; the text names the spec only when there is one.
 func tooLargePlanResultWithSpec(total, planBytes, pkBytes, specBytes, contextBytes, limit int) verdict.PlanResult {
 	spec := ""
+	suggestion := "Split the plan into smaller chunks or pass a unified diff."
+	nextAction := "Reduce plan size and retry."
 	if specBytes > 0 {
 		spec = fmt.Sprintf(", spec: %d", specBytes)
+		suggestion = "Split the plan into smaller chunks, shorten the spec, or omit spec_path."
+		nextAction = "Reduce plan or spec size and retry."
 	}
 	return verdict.PlanResult{
 		PlanVerdict: verdict.VerdictFail,
@@ -3269,10 +3276,10 @@ func tooLargePlanResultWithSpec(total, planBytes, pkBytes, specBytes, contextByt
 			Category:   verdict.CategoryTooLarge,
 			Criterion:  "payload",
 			Evidence:   fmt.Sprintf("payload %d bytes > cap %d (plan: %d, project_knowledge: %d%s, context_paths: %d)", total, limit, planBytes, pkBytes, spec, contextBytes),
-			Suggestion: "Split the plan into smaller chunks or pass a unified diff.",
+			Suggestion: suggestion,
 		}},
 		Tasks:      []verdict.PlanTaskResult{},
-		NextAction: "Reduce plan size and retry.",
+		NextAction: nextAction,
 	}
 }
 

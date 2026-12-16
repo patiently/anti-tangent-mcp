@@ -44,8 +44,8 @@ type Config struct {
 	WorkerMaxTokens   int
 	PlanTasksPerChunk int
 	MaxTokensCeiling  int
-	// PlanMaxPayloadBytes caps plan content + project_knowledge for
-	// validate_plan only. Separate from MaxPayloadBytes because validate_plan
+	// PlanMaxPayloadBytes caps plan content + project_knowledge + the
+	// spec_path file for validate_plan only. Separate from MaxPayloadBytes because validate_plan
 	// gained ~10x headroom with plan_path while the other tools did not; a
 	// 1MB plan is ~270K tokens, which the chunked path sends on every call,
 	// so the cap stays a real guard. See design §4.

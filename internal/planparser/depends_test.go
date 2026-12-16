@@ -35,6 +35,8 @@ func TestSplitTasks_DependsOn(t *testing.T) {
 		{"none beside another item", "**Depends on:** none, Task 2", []int{2}, []string{"none"}, true},
 		{"number out of range", "**Depends on:** 99999999999999999999", nil, []string{"99999999999999999999"}, true},
 		{"case and bullet", "- **DEPENDS ON:** TASK 2", []int{2}, nil, true},
+		{"colon outside the bold", "**Depends on**: Task 1, 3", []int{1, 3}, nil, true},
+		{"colon outside the bold, empty", "**Depends on**:", nil, nil, true},
 		{"fenced", "```markdown\n**Depends on:** Task 2\n```", nil, nil, false},
 	}
 	for _, c := range cases {
@@ -69,6 +71,8 @@ func TestSplitTasks_Tier(t *testing.T) {
 		{"two tiers in one word", "**Tier:** cheap/standard", TierFrontier, "cheap/standard", true},
 		{"punctuation only", "**Tier:** —", TierFrontier, "—", true},
 		{"case and bullet", "* **TIER:** Cheap", TierCheap, "", true},
+		{"colon outside the bold", "**Tier**: cheap — docs", TierCheap, "", true},
+		{"colon outside the bold, empty", "**Tier**:", TierFrontier, "", true},
 		{"fenced", "```markdown\n**Tier:** cheap\n```", TierFrontier, "", false},
 	}
 	for _, c := range cases {

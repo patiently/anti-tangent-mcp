@@ -15,12 +15,14 @@ const (
 	TierFrontier = "frontier"
 )
 
+// The header patterns accept the colon on either side of the closing bold
+// marker.
 var (
-	dependsOnHeaderRe = regexp.MustCompile(`(?i)^\s*(?:[-*]\s+)?\*\*depends on:\*\*(.*)$`)
-	tierHeaderRe      = regexp.MustCompile(`(?i)^\s*(?:[-*]\s+)?\*\*tier:\*\*(.*)$`)
+	dependsOnHeaderRe = regexp.MustCompile(`(?i)^\s*(?:[-*]\s+)?\*\*depends on(?::\*\*|\*\*:)(.*)$`)
+	tierHeaderRe      = regexp.MustCompile(`(?i)^\s*(?:[-*]\s+)?\*\*tier(?::\*\*|\*\*:)(.*)$`)
 	// dispatchHeaderRe captures the label itself, so headerValue reports a
 	// header that is present with an empty value.
-	dispatchHeaderRe = regexp.MustCompile(`(?i)^\s*(?:[-*]\s+)?(\*\*(?:depends on|tier):\*\*)`)
+	dispatchHeaderRe = regexp.MustCompile(`(?i)^\s*(?:[-*]\s+)?(\*\*(?:depends on|tier)(?::\*\*|\*\*:))`)
 	dependsOnItemRe  = regexp.MustCompile(`^(?:task\s+)?(\d+)$`)
 )
 
