@@ -1,7 +1,8 @@
 # No matching on free-form text in agent code, without a human override — design
 
 **Status:** approved in brainstorming 2026-12-16; revised the same day after a review against the
-code, with five design changes Patrick approved.
+code, with five design changes Patrick approved. Amended during review: only a same-title session
+opened with `agent_code: true` replaces an older one (Patrick's ruling).
 **Ships from:** `version/0.34.0` (minor).
 
 ## Problem
@@ -85,6 +86,8 @@ to happen in the `anti-tangent-guard` plugin.
    - `check_progress` only adds to the set.
    - A `validate_completion` that a reviewer answered in full (not truncated or partial) and that
      carried a diff replaces the set with the base ids that review raised.
+   - Reviews on one session can overlap. A completion never closes an id that another review raised
+     after that completion started.
    - A truncated or partial review adds what it raised and removes nothing. A completion with no
      diff, and any call rejected before review, changes nothing.
    - "Truncated" and "partial" are the server's existing signals: the review hit the reviewer's output
@@ -135,7 +138,8 @@ to happen in the `anti-tangent-guard` plugin.
      `validate_completion` result that has the `human_override_required` key. The ids it lists are
      open.
    - **Superseded sessions.** A session is ignored once a later successful `validate_task_spec` in
-     the same transcripts, with the same `task_title` (trimmed), returned a different `session_id`.
+     the same transcripts, with the same `task_title` (trimmed) and `agent_code: true`, returned a different `session_id`.
+     One without the flag is never checked for text matching, so it replaces nothing.
    - **Overrides.** An override is a message the human submitted in the main session transcript. It
      is one of these two records, and nothing else:
      - `type: "user"` with `origin.kind: "human"`, `promptSource` one of `typed`, `queued` or
@@ -148,7 +152,7 @@ to happen in the `anti-tangent-guard` plugin.
      non-empty reason. Its timestamp must be later than the first review result that listed the id.
      It covers that id's base form (no `-n` suffix) and every suffix of it.
    - **Order.** "Latest", "later" and "first" compare record `timestamp`s; line order means nothing
-     across files.
+     across files. When results tie for the latest, an id any of them lists is open.
    - **Decision.** When every open id has an override, the command is allowed, with one trace line
      per override used: the id and the reason, with control characters and the field separator
      removed and the reason cut to 200 characters. Otherwise it exits 2 and refuses, listing each id
@@ -207,7 +211,7 @@ to happen in the `anti-tangent-guard` plugin.
 | Truncated review, or a call rejected before review | Ids already open stay open, and are still listed. |
 | Malformed `text_matching` criterion | Finding kept as critical; adds `criterion_malformed` (minor). |
 | Reviewer names the same matcher differently on a later call | The id changes, so the push is refused and the human is asked again. It fails safe. |
-| Task redispatched, or its session expired | The newer session with the same title replaces the old one. Until the new one is reviewed, the old ids do not block a push. |
+| Task redispatched, or its session expired | The newer session with the same title replaces the old one when it was opened with `agent_code: true`. Until the new one is reviewed, the old ids do not block a push. Without the flag it replaces nothing, and the old ids stay open. |
 | Override in model text, tool output, a message from another session or agent, a handover or SDK launch prompt, a compaction summary, or before the id existed | Does not count. |
 | Override text the human submitted by accepting a suggested prompt | Counts; documented, since a model may have written the reason. |
 | Override with an empty reason | Does not count. |
@@ -276,9 +280,10 @@ Two weeks after release; not acceptance criteria.
   matchers that predate the task.
 - **The server keeps the open set.** "Open when the latest result lists it" was rejected: a later
   call about other files, a truncated review or a rejected call would close an id by accident.
-- **A newer session with the same title replaces the old one,** so the human is not asked to
+- **A newer session with the same title and `agent_code: true` replaces the old one,** so the human is not asked to
   override a matcher from an abandoned attempt. The cost, accepted: the old ids stop blocking before
-  the new session has been reviewed.
+  the new session has been reviewed. Replacement by any same-title session was dropped in review: one
+  opened without the flag is never checked, so it would clear the ids for good.
 - **A dispute can only show the operand is structured.** No disputes at all was rejected: it would
   make the human override the reviewer's false positives too.
 
@@ -362,8 +367,9 @@ without an override the human submitted.
   - **Allow** when the latest review result for that session that has the key no longer lists the id.
   - **Refuse** when a later result for that session lacks the key.
   - **Refuse** when the id is open only in a `subagents/` transcript.
-  - **Allow** when a later successful `validate_task_spec` with the same `task_title` opened another
-    session; **refuse** when its title differs.
+  - **Allow** when a later successful `validate_task_spec` with the same `task_title` and
+    `agent_code: true` opened another session; **refuse** when its title differs, or when it left
+    `agent_code` out or passed false.
   - **Refuse** when the result that lists the id is stored as a persisted-output pointer with the
     full text in `toolUseResult`.
   - **Gate** `git push`, `git -C d push`, `cd x && git push`, `A=b git push`, a `git push` on its
