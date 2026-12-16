@@ -193,6 +193,10 @@ TASK_ID=$(echo "$INPUT" | jq -r '.tool_input.taskId // empty' 2>/dev/null | tr -
 TRANSCRIPT=$(echo "$INPUT" | jq -r '.transcript_path // empty' 2>/dev/null | tr -d '\r')
 [[ -z "$TRANSCRIPT" || ! -f "$TRANSCRIPT" ]] && { trace "$TASK_ID" "skip" "no-transcript"; exit 0; }
 
+# Only the one metadata key is passed on, so a large metadata object cannot
+# overflow the argument list. Empty when the call carries no metadata object.
+CLOSING_META=$(echo "$INPUT" | jq -c '.tool_input.metadata | objects | with_entries(select(.key == "anti_tangent_session_id"))' 2>/dev/null | tr -d '\r')
+
 # Walk the transcript for the two pass signals. Python, not jq: the entries nest
 # content blocks inside tool_result inside message.content. Task identity is a
 # direct string comparison against TaskUpdate.input.taskId — every TaskUpdate
@@ -236,17 +240,101 @@ SHORT_HEADING_RE = re.compile(r"(?m)^## Drift protection[ \t]*$")
 def full_clause(text):
     return FULL_HEADING in text or SHORT_HEADING_RE.search(text) is not None
 
+ID_KEY = "anti_tangent_session_id"
+TASK_CREATED_RE = re.compile(r"Task #(\S+) created successfully")
+
+def usable_id(value):
+    return value if isinstance(value, str) else ""
+
+def result_chunks(block):
+    inner = block.get("content")
+    return [inner] if isinstance(inner, str) else [
+        ic.get("text", "") for ic in (inner or []) if isinstance(ic, dict) and ic.get("type") == "text"]
+
+def stored_session_id(closing_meta):
+    """The anti_tangent_session_id the closing task holds, or "".
+
+    The closing call is applied last, from the hook input, because the
+    transcript may not hold it yet. Task metadata is merged per key, so a call
+    that names the key always replaces the value, and null or any other
+    unusable value leaves the task with none. A TaskCreate starts the task
+    afresh: a task id used again must not inherit the id of the older task.
+    """
+    if ID_KEY in closing_meta:
+        return usable_id(closing_meta[ID_KEY])
+    current, created = "", {}
+    for line in lines:
+        # Transcripts run to many megabytes; parse only lines that can matter.
+        if ID_KEY not in line and "TaskCreate" not in line and "created successfully" not in line:
+            continue
+        try:
+            entry = json.loads(line)
+            content = entry["message"]["content"]
+            for c in content if isinstance(content, list) else []:
+                if not isinstance(c, dict):
+                    continue
+                if entry["type"] == "assistant" and c.get("type") == "tool_use":
+                    inp = c.get("input") or {}
+                    meta = inp.get("metadata")
+                    meta = meta if isinstance(meta, dict) else {}
+                    if c.get("name") == "TaskCreate":
+                        created[c.get("id")] = usable_id(meta.get(ID_KEY))
+                    elif c.get("name") == "TaskUpdate" and str(inp.get("taskId", "")) == task_id and ID_KEY in meta:
+                        current = usable_id(meta[ID_KEY])
+                elif entry["type"] == "user" and c.get("type") == "tool_result" and c.get("tool_use_id") in created:
+                    m = TASK_CREATED_RE.match("".join(result_chunks(c)))
+                    if m and m.group(1) == task_id:
+                        current = created[c["tool_use_id"]]
+        except Exception:
+            continue
+    return current
+
+# When set, only signals of this session count; when empty, any session does.
+expected = stored_session_id(json.loads(sys.argv[3] or "{}"))
+
+def counts_for_task(block):
+    if not expected:
+        return True
+    sm = SESSION_RE.search(block)
+    return sm is not None and sm.group(1) == expected
+
+def background_report(entry):
+    """The text of a background subagent report, or "" for any other entry.
+
+    The origin is set by the harness, so the same text typed or pasted into an
+    ordinary message is not a report.
+    """
+    if entry.get("type") == "user":
+        source, text = entry, (entry.get("message") or {}).get("content")
+    elif entry.get("type") == "attachment":
+        source = entry.get("attachment")
+        if not isinstance(source, dict) or source.get("type") != "queued_command":
+            return ""
+        text = source.get("prompt")
+    else:
+        return ""
+    origin = source.get("origin")
+    if not isinstance(origin, dict) or origin.get("kind") != "task-notification":
+        return ""
+    return text if isinstance(text, str) else ""
+
 for idx, line in enumerate(lines):
     try: entry = json.loads(line)
     except Exception: continue
     etype = entry.get("type")
     msg = entry.get("message") or {}
+    if expected:
+        report = background_report(entry)
+        if "anti-tangent envelope" in report:
+            texts.append((idx, report))
     if etype == "assistant":
         for c in msg.get("content") or []:
             if not isinstance(c, dict): continue
             if c.get("type") == "tool_use":
                 name, inp = c.get("name", ""), (c.get("input") or {})
                 if name == "mcp__anti-tangent__validate_completion":
+                    if expected and usable_id(inp.get("session_id")) != expected:
+                        continue
                     called_idx.append(idx)
                     tuid = c.get("id")
                     completion_inputs.append((idx, inp, tuid))
@@ -281,9 +369,7 @@ for idx, line in enumerate(lines):
         if isinstance(content, list):
             for c in content:
                 if not isinstance(c, dict) or c.get("type") != "tool_result": continue
-                inner = c.get("content")
-                chunks = [inner] if isinstance(inner, str) else [
-                    ic.get("text", "") for ic in (inner or []) if isinstance(ic, dict) and ic.get("type") == "text"]
+                chunks = result_chunks(c)
                 for t in chunks:
                     if t and "anti-tangent envelope" in t:
                         texts.append((idx, t))
@@ -312,7 +398,7 @@ for idx, line in enumerate(lines):
                     if isinstance(parsed, dict) and parsed.get("tool") == "validate_completion" and parsed.get("verdict"):
                         synth = ("anti-tangent envelope\n"
                                  "  tool:          validate_completion\n"
-                                 "  session_id:    " + str(parsed.get("session_id", "")) + "\n"
+                                 "  session_id:    " + str(expected or parsed.get("session_id", "")) + "\n"
                                  "  verdict:       " + str(parsed.get("verdict", "")) + "\n")
                         texts.append((idx, synth))
 
@@ -352,7 +438,7 @@ for b in blocks:
     if "session_id:" not in b:
         continue
     tm = TOOL_RE.search(b)
-    if tm and tm.group(1) == "validate_completion":
+    if tm and tm.group(1) == "validate_completion" and counts_for_task(b):
         qualifying.append(b)
 
 # LAST qualifying block wins: a re-validation after fixing findings is the
@@ -383,7 +469,7 @@ for (i, t) in texts:
     for k, h in enumerate(heads):
         b = t[h:(heads[k + 1] if k + 1 < len(heads) else len(t))]
         tm = TOOL_RE.search(b)
-        if "session_id:" in b and tm and tm.group(1) == "validate_completion":
+        if "session_id:" in b and tm and tm.group(1) == "validate_completion" and counts_for_task(b):
             last_block = (i, b)
 no_session = False
 if last_direct and (last_block is None or last_direct[0] > last_block[0]):
@@ -683,7 +769,7 @@ if in_window_completions and os.environ.get("ATG_COMMENT_GUARD", "1") != "0":
 print(json.dumps({"error": False, "called": called, "call_errored": call_errored,
                   "block_found": bool(qualifying), "verdict": verdict,
                   "no_session": no_session, "lite_marker": lite_marker,
-                  "protocol_task": protocol_task,
+                  "protocol_task": protocol_task, "expected": expected,
                   "comment_violations": comment_violations,
                   "comment_scan_unavailable": comment_scan_unavailable,
                   "scan": scan_stats}))
@@ -696,7 +782,7 @@ print(json.dumps({"error": False, "called": called, "call_errored": call_errored
 # installed plugin tree, which an uninstall would leave behind; it is a flag
 # rather than PYTHONDONTWRITEBYTECODE because -I implies -E and would ignore
 # the environment variable.
-RESULT=$({ ATG_ROOT="$PLUGIN_ROOT" ATG_COMMENT_GUARD="$COMMENT_GUARD" python3 -I -B -c "$PY" "$TRANSCRIPT" "$TASK_ID" 2>/dev/null || echo '{"error":true}'; } | tr -d '\r')
+RESULT=$({ ATG_ROOT="$PLUGIN_ROOT" ATG_COMMENT_GUARD="$COMMENT_GUARD" python3 -I -B -c "$PY" "$TRANSCRIPT" "$TASK_ID" "$CLOSING_META" 2>/dev/null || echo '{"error":true}'; } | tr -d '\r')
 # NOTE: deliberately ".error", not ".error // true" — jq's // operator
 # substitutes on false as well as null, so ".error // true" evaluates to
 # "true" for EVERY result (false // true == true in jq), which would make
@@ -713,6 +799,7 @@ NO_SESSION=$(echo "$RESULT" | jq -r '.no_session // false')
 LITE_MARKER=$(echo "$RESULT" | jq -r '.lite_marker // false')
 CALL_ERRORED=$(echo "$RESULT" | jq -r '.call_errored // false')
 PROTOCOL_TASK=$(echo "$RESULT" | jq -r '.protocol_task // false')
+EXPECTED=$(echo "$RESULT" | jq -r '.expected // ""')
 trace "$TASK_ID" "parsed" "called=$CALLED block=$BLOCK verdict=$VERDICT no_session=$NO_SESSION lite=$LITE_MARKER"
 
 # Recorded unconditionally, before any block/pass branch below, so a broken
@@ -833,6 +920,38 @@ fi
 if [[ "$CALLED" == "true" || "$BLOCK" == "true" ]]; then
     trace "$TASK_ID" "pass" "called=$CALLED block=$BLOCK"
     exit 0
+fi
+
+# Ahead of the protocol-task test: a stored id says a review is owed, whatever
+# else the window shows.
+if [[ -n "$EXPECTED" ]]; then
+    trace "$TASK_ID" "block" "session-mismatch"
+    {
+        echo "TASK CLOSED WITHOUT ITS OWN SESSION'S REVIEW"
+        echo
+        echo "Task #$TASK_ID has anti_tangent_session_id $EXPECTED in its metadata, but"
+        echo "nothing in this task's window shows a validate_completion verdict for that"
+        echo "session. Reviews of other sessions do not count for this task."
+        if [[ "$CALL_ERRORED" == "true" ]]; then
+            echo "A call for that session was made and came back as a tool error, so it"
+            echo "produced no verdict: read the error and fix its cause."
+        fi
+        echo
+        echo "If the task was redispatched, the stored id is out of date. Correct the"
+        echo "metadata in the closing call, without reopening the task first (reopening"
+        echo "starts a new window, which leaves out the report you already have):"
+        echo "  TaskUpdate taskId=$TASK_ID status=completed"
+        echo "    metadata={\"anti_tangent_session_id\": \"<the final implementer's session_id>\"}"
+        echo
+        echo "Otherwise the review is still owed:"
+        echo "  1. TaskUpdate taskId=$TASK_ID status=in_progress"
+        echo "  2. Have validate_completion run with session_id $EXPECTED; a subagent"
+        echo "     must paste the returned summary_block into its report verbatim"
+        echo "  3. Re-close once the verdict is pass"
+        echo
+        echo "(Disable: ANTI_TANGENT_COMPLETION_GUARD=0. Trace: $TRACE_LOG)"
+    } >&2
+    exit 2
 fi
 
 if [[ "$CALL_ERRORED" == "true" ]]; then

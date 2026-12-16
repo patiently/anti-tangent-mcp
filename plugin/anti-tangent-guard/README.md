@@ -46,15 +46,18 @@ Is Not"). Enforcement, where a project wants it, lives here instead.
 The hook watches for a `TaskUpdate` whose `tool_input.status` is `completed`.
 Every other tool call, and every other status, is a silent no-op (exit 0).
 
-## The four block conditions
+## The five block conditions
 
 For a matching close, the hook scans the transcript window for this task (see
 "Window scoping" below) for two possible pass signals: a direct
 `mcp__anti-tangent__validate_completion` tool call, or an `anti-tangent
 envelope` / `session_id:` summary block, **tagged `tool: validate_completion`**,
 pasted into a `tool_result` (this is how a subagent's report of running the
-gate becomes visible from the controller's own transcript). It blocks
-(`exit 2`) in exactly four cases:
+gate becomes visible from the controller's own transcript). When the task's
+metadata holds an `anti_tangent_session_id`, only that session's signals count,
+in every condition below; see "Window scoping" for where the id is read and
+which reports it adds. It blocks
+(`exit 2`) in exactly five cases:
 
 1. **Neither signal is present, and the task is a protocol task.** Nothing in
    the window shows the completion gate ran at all. A protocol task is one whose
@@ -116,10 +119,22 @@ gate becomes visible from the controller's own transcript). It blocks
    satisfies this rule; the start gate below is what enforces the order, and
    only in dispatched-subagent sessions.
 
+5. **The task has a stored `anti_tangent_session_id`, and the window shows no
+   signal from that session.** Another session's passing review does not close
+   this task, which is what keeps tasks running in parallel apart. This applies
+   whether or not the window marks a protocol task: a stored id says a review is
+   owed. A call for that session that came back as a tool error is no signal, and
+   the message says so. The message names the expected id. If the task was
+   redispatched, the id is out of date: correct it in the closing call
+   (`status=completed` with the new id in `metadata`) without reopening the task,
+   because reopening starts a new window that leaves out the report already
+   received. Kill switch: `ANTI_TANGENT_COMPLETION_GUARD=0`.
+
 The first two messages and the fourth state the same recovery flow explicitly: reopen the task with
 `status=in_progress`, address whatever the gate is asking for, run
 `mcp__anti-tangent__validate_completion` (again), and only then re-close.
-The third message names the pattern set and instructs the same recovery.
+The third message names the pattern set and instructs the same recovery. The
+fifth gives that recovery too, after the metadata correction above.
 
 ### Why the summary block must be tagged `tool: validate_completion`
 
@@ -259,6 +274,32 @@ to entries at or after the most recent `TaskUpdate` that set this task to
 already-abandoned attempt cannot satisfy the gate for this one. If no
 `in_progress` entry exists for the task, it falls back to the whole
 transcript.
+
+**The stored session id.** A controller running several tasks at once has other
+tasks' reports in this window. Storing the implementer's session as
+`anti_tangent_session_id` in the task's metadata ties the close to that session:
+
+- The id is read from the closing `TaskUpdate`'s metadata. If that call does not
+  name the key, it is the value set by the latest earlier `TaskUpdate` or
+  `TaskCreate` for the same task, anywhere in the transcript, not only in the
+  window. A `TaskCreate` is matched to its task through its result,
+  `Task #<id> created successfully`.
+- A later value replaces an earlier one, and `null` clears it. A value that is not
+  a non-empty string counts as no id, and so does naming the key with one in the
+  closing call. Another task's id is never used, and a `TaskCreate` that reuses a
+  task id starts without the older task's value.
+- With an id, a pasted block counts only when its `session_id:` line equals it, and
+  a direct call only when its `session_id` input does. The last such signal gives
+  the verdict, so another session's later pass does not hide a `fail`. The comment
+  scan and the no-session rule look only at that session's calls.
+
+**Background reports.** A background subagent's report does not arrive as a
+`tool_result`. With a stored id, the hook also reads envelopes from a `user` entry
+with string content and `origin.kind: task-notification`, and from an `attachment`
+of type `queued_command` whose `attachment.origin.kind` is `task-notification`
+(text in `attachment.prompt`). The same text in an ordinary message does not count.
+Without a stored id, background reports are not read at all: a window may hold
+several, and nothing says which one belongs to this task.
 
 ## Start gate (PreToolUse hook)
 
@@ -859,7 +900,8 @@ number above zero is ignored and the default applies.
 ## Kill switches
 
 - `ANTI_TANGENT_COMPLETION_GUARD=0` disables the completion-gate check in the
-  `PostToolUse` hook — whether a close ran `validate_completion` at all. The
+  `PostToolUse` hook — whether a close ran `validate_completion` at all, and
+  whether it was the stored session's (block condition 5). The
   close-time comment-hygiene scan is a separate concern and keeps running.
 - `ANTI_TANGENT_COMMENT_GUARD=0` disables the comment-hygiene scan, both
   write-time and close-time, while leaving the completion-gate check active.
@@ -958,7 +1000,8 @@ missing-`jq`/`python3` skip — where the hook genuinely does not know it yet),
 the task id for `check-task-complete` (or `?` if the hook exited before
 reaching one), and the decision plus its reason (e.g. `skip | no-jq`,
 `pass | called=true block=false`, `block | verdict-fail`). The close-time
-hook's fourth block condition traces `block | no-session`.
+hook's no-session block (condition 4) traces `block | no-session`, and its
+stored-id block (condition 5) `block | session-mismatch`.
 
 `check-task-start` carries the literal tag `task-start` in that same column,
 since it has no task id to report, and its own event set: `pass | spec-called`
@@ -1075,7 +1118,7 @@ bash evals/run.sh
 
 Runs the hooks' own unit tests (`hooks/*_test.py`) first, then the full eval
 suite (237 cases) against all five hook scripts, and exits non-zero on either — the
-cases cover check-task-complete's four block conditions (the third being its
+cases cover check-task-complete's first four block conditions (the third being its
 own close-time comment-hygiene scan, the fourth being the no-session rule),
 check-comment-write's write-time comment-hygiene guard — both the pattern
 tier and, behind a loopback stub server the suite starts and tears down
@@ -1089,8 +1132,10 @@ current server's own rendering, pinned byte-for-byte to the formatters by
 exercised end-to-end through the real hook rather than only through a Go
 mirror of its regexes. Case 22 pairs a validate_completion tool_use with its
 tool_result exactly as the server's `envelopeResult` marshals it, so the
-direct-call verdict read (see "The four block conditions" above) is
-exercised end-to-end too.
+direct-call verdict read (see "The five block conditions" above) is
+exercised end-to-end too. The fifth block condition and the stored session id are
+covered by `hooks/check_task_complete_test.py`, which runs the real hook on built
+transcripts.
 
 ### The semantic tier's calibration suite
 

@@ -15,14 +15,32 @@ only trace it has that the gate ran.**
 cannot prevent the close — this is post-close detection plus a mandated
 recovery flow. It blocks (`exit 2`,
 returning the reason to the model as something it must address before its
-next action) in three cases: no pass signal is present anywhere in the
-window, the most recent one carries `verdict: fail`, or the evidence that
-call submitted adds comment lines carrying change history (a scan of added
-lines against a small pattern set; see the `anti-tangent-guard` README's
-"Comment-hygiene scan at close" for what it catches and misses). All three
-name the same recovery: reopen with `status=in_progress`, address the
-findings — or remove/rewrite the flagged comment — re-run
-`validate_completion`, then re-close.
+next action) in five cases:
+
+1. No pass signal is present anywhere in the window of a protocol task.
+2. The most recent signal carries `verdict: fail`.
+3. The evidence that call submitted adds comment lines carrying change history
+   (a scan of added lines against a small pattern set; see the
+   `anti-tangent-guard` README's "Comment-hygiene scan at close" for what it
+   catches and misses).
+4. The last `validate_completion` ran with no task session, and nothing shows a
+   lightweight dispatch.
+5. The task's metadata holds an `anti_tangent_session_id`, and the window shows
+   no signal from that session.
+
+All five name the same recovery: reopen with `status=in_progress`, address what
+the message asks for — the findings, the flagged comment, the missing session —
+re-run `validate_completion`, then re-close. The fifth has a shorter one for a
+redispatched task, whose stored id is out of date: close it again with the
+corrected id in `metadata`, without reopening it.
+
+**Store the session id when tasks run in parallel.** Write the implementer's
+`session_id` to the task's metadata as `anti_tangent_session_id`, in the closing
+`TaskUpdate` or an earlier one. Only that session's reviews then count for the
+task, so another task's passing report cannot close it, and the hook also accepts
+the envelope from a background subagent's report (a task notification), which it
+does not read otherwise. A later value replaces the stored one and `null` clears
+it. The guard README's "Window scoping" has the details.
 
 That scan is narrower than the comment policy it enforces (§4.4 of
 [`implementer.md`](../protocol/implementer.md)): a small fixed pattern set covering full-line, trailing,
@@ -35,7 +53,8 @@ reviewer rather than the scanner, since it can't be pattern-matched
 without false positives. A clean hook run is not proof the comment policy
 was followed.
 
-`ANTI_TANGENT_COMPLETION_GUARD=0` turns off the completion gate only,
+`ANTI_TANGENT_COMPLETION_GUARD=0` turns off the completion gate only (the
+stored-id block included),
 `ANTI_TANGENT_COMMENT_GUARD=0` turns off comment scanning, and (guard 0.5.0+)
 `ANTI_TANGENT_SESSION_GUARD=0` turns off the session rules; setting all three
 is what disables the hook outright, before it reads anything. It also fails open on its own errors (missing
