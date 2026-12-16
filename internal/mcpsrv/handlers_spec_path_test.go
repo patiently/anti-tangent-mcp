@@ -127,10 +127,11 @@ func TestValidatePlan_SpecChangeReviewsEveryTaskAgain(t *testing.T) {
 	cases := []struct {
 		name         string
 		first, again func() string
+		sent, absent string
 	}{
-		{"edited in place", func() string { return specA }, func() string { writeFile(t, dir, "a.md", "spec two\n"); return specA }},
-		{"added", func() string { return "" }, func() string { return specA }},
-		{"left out", func() string { return specA }, func() string { return "" }},
+		{"edited in place", func() string { return specA }, func() string { writeFile(t, dir, "a.md", "spec two\n"); return specA }, "spec two", "spec one"},
+		{"added", func() string { return "" }, func() string { return specA }, "spec one", ""},
+		{"left out", func() string { return specA }, func() string { return "" }, "", "spec one"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,6 +146,15 @@ func TestValidatePlan_SpecChangeReviewsEveryTaskAgain(t *testing.T) {
 			assert.Equal(t, 3, sr.calls)
 			assert.Equal(t, 2, second.ReviewScope.TasksReviewed)
 			assert.Equal(t, 0, second.ReviewScope.TasksCarried)
+			planLevel := sr.requests[1].User
+			if tc.sent != "" {
+				assert.Contains(t, planLevel, tc.sent)
+			} else {
+				assert.NotContains(t, planLevel, "Spec the plan implements")
+			}
+			if tc.absent != "" {
+				assert.NotContains(t, planLevel, tc.absent)
+			}
 		})
 	}
 }
