@@ -76,7 +76,7 @@ response carries `submission_defect_only: true`, every blocking finding is
 about what you submitted, not about your code. Attach the missing evidence
 and re-submit; no rework is implied.** A response with `escalate: true` is a
 stop-and-ask (§4.3), not DONE.
-- On an `agent_code` task send a complete diff, never `final_files` alone: only added lines are
+- On an `agent_code` task send a complete diff, new files included, never `final_files` alone: only added lines are
   checked for matching on free-form text. While `human_override_required` lists ids, the verdict
   is `fail` and no controller ruling helps. Fix the matcher, or stop and report the ids with
   their evidence. Only the human overrides one, by submitting
@@ -92,7 +92,7 @@ stop-and-ask (§4.3), not DONE.
   end of the template as written. **Scope both the `git add` and the `git diff` to your task's
   own paths — never `git add -A` or bare `git diff HEAD`**: the whole diff goes to a third-party
   reviewer LLM. The task's `**Files:**` list is that set; a new file must fall inside it (`git add`
-  it before the diff) or go in as its own `final_files[].path` entry. If the work is already
+  it before the diff) or, unless the task is `agent_code`, go in as its own `final_files[].path` entry. If the work is already
   committed, diff the same paths from the commit the task started at
   (`git diff <task-base-commit> -- <task paths>`). An empty diff, or one holding `// snip` or a
   bare `...` line, is rejected. If your host sets `ANTI_TANGENT_PLAN_ROOTS`, the file must be

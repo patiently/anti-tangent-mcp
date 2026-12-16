@@ -105,7 +105,8 @@ the id with verdict `fail`. Accept the work when every remaining critical or maj
 `gh pr create` are refused while an open id has no override.
 
 A fixed matcher closes its id only in the session that raised it, or when a later session opens
-under the identical `task_title`. So send the fix to the same implementer, or dispatch the task
+under the identical `task_title`. It clears the id even without `agent_code: true`, and
+then checks for no matcher. So send the fix to the same implementer, or dispatch the task
 again under that exact title with `agent_code: true`. A fix task with another title leaves the id
 open, and the push refused.
 

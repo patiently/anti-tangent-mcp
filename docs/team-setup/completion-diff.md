@@ -24,6 +24,8 @@ f=$(mktemp "$(git rev-parse --absolute-git-dir)/anti-tangent-change-XXXXXX") &&
   half-finished work.
 - **Committed work** is diffed from the commit the task started at, because `git diff HEAD`
   is then empty. An empty diff file is rejected with a structured error, not a silent pass.
+- **New files on an `agent_code` task** go in the diff, not in `final_files`: only the lines a diff
+  adds are checked for matching on free-form text, so a file sent only as `final_files` is not.
 - **Truncation checks** apply to the content the server read, so a file holding `// snip` or a
   bare `...` line is rejected exactly as inline evidence would be.
 - **`ANTI_TANGENT_PLAN_ROOTS`.** A bare `/tmp` path does not satisfy a roots list scoped to
