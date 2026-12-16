@@ -107,7 +107,9 @@ the id with verdict `fail`. Accept the work when every remaining critical or maj
 A fixed matcher closes its id only in the session that raised it, or when a later session opens
 under the identical `task_title` with `agent_code: true`. So send the fix to the same implementer,
 or dispatch the task again under that exact title with the flag. With another title, or without the
-flag, the old id stays open and the push refused.
+flag, the old id stays open and the push refused. The old ids stop blocking as soon as that flagged
+session opens, before it is reviewed, so get its own `validate_completion` with a complete diff
+before anything is pushed.
 
 ### 5.3 DONE-gate (recommended)
 
