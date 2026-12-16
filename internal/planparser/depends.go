@@ -23,6 +23,8 @@ var (
 	// dispatchHeaderRe captures the label itself, so headerValue reports a
 	// header that is present with an empty value.
 	dispatchHeaderRe = regexp.MustCompile(`(?i)^\s*(?:[-*]\s+)?(\*\*(?:depends on|tier)(?::\*\*|\*\*:))`)
+	// dependsOnLabelRe captures the label for the same reason.
+	dependsOnLabelRe = regexp.MustCompile(`(?i)^\s*(?:[-*]\s+)?(\*\*depends on(?::\*\*|\*\*:))`)
 	dependsOnItemRe  = regexp.MustCompile(`^(?:task\s+)?(\d+)$`)
 )
 
@@ -31,6 +33,16 @@ var (
 func hasDispatchHeader(body string) bool {
 	_, ok := headerValue(body, dispatchHeaderRe)
 	return ok
+}
+
+// HasDependsOnHeader reports whether any task of the plan has a
+// **Depends on:** line, with or without a value.
+func HasDependsOnHeader(planText string) bool {
+	tasks, _ := SplitTasks(planText)
+	return slices.ContainsFunc(tasks, func(t RawTask) bool {
+		_, ok := headerValue(t.Body, dependsOnLabelRe)
+		return ok
+	})
 }
 
 // dependsOn reads a task body's **Depends on:** header: the task numbers it

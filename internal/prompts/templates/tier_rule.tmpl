@@ -8,6 +8,9 @@ The plan implements the spec quoted below{{if .SpecPath}}, read from `{{oneLine 
 {{.SpecText}}
 {{$f}}
 
-Check the spec's acceptance criteria against the plan's tasks. When a spec acceptance criterion is owned by no task, emit ONE plan-level finding with `category: missing_acceptance_criterion`, `criterion: spec_criterion_unowned`, `severity: major`, and one `evidence` line per unowned criterion, quoting that criterion. Emit nothing when every criterion has an owning task.
+Check the spec's acceptance criteria against the plan's tasks. When a spec acceptance criterion is owned by no task, emit ONE plan-level finding with `category: missing_acceptance_criterion`, `criterion: spec_criterion_unowned`, `severity: major`, and one `evidence` line per unowned criterion, quoting that criterion. Emit nothing when every criterion has an owning task. For `spec_criterion_unowned`, quoting the spec criterion satisfies the ground rule that `evidence` must be tied to plan text; every other finding keeps that rule.
+
+{{end}}
+{{define "plan_depends_on_section"}}**Task order.** Tasks in this plan carry `**Depends on:**` headers. Those headers give the order of the tasks; the order of the headings does not. A task without the header, or with an empty one, depends on no other task. A task may depend on one placed later in the plan, so do not emit a finding because a heading comes before the heading of a task it depends on. Where these instructions ask whether a task depends on something no earlier task produces, or whether tasks are out of order, judge by the headers: report a task that needs what another task produces when it does not depend on that task, directly or through other tasks.
 
 {{end}}

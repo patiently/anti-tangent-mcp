@@ -120,11 +120,13 @@ which reports it adds. It blocks
    only in dispatched-subagent sessions.
 
 5. **The task has a stored `anti_tangent_session_id`, and the window shows no
-   signal from that session.** Another session's passing review does not close
+   verdict from that session.** Another session's passing review does not close
    this task, which is what keeps tasks running in parallel apart. This applies
    whether or not the window marks a protocol task: a stored id says a review is
-   owed. A call for that session that came back as a tool error is no signal, and
-   the message says so. The message names the expected id. If the task was
+   owed. A direct call for that session counts only once its result holds a
+   verdict: one with no result yet, or a result the hook cannot parse, does not
+   close the task. Nor does one that came back as a tool error, and the message
+   says so. The message names the expected id. If the task was
    redispatched, the id is out of date: correct it in the closing call
    (`status=completed` with the new id in `metadata`) without reopening the task,
    because reopening starts a new window that leaves out the report already
@@ -284,12 +286,16 @@ tasks' reports in this window. Storing the implementer's session as
   `TaskCreate` for the same task, anywhere in the transcript, not only in the
   window. A `TaskCreate` is matched to its task through its result,
   `Task #<id> created successfully`.
+- A `TaskUpdate` that was rejected (a tool error, or a result such as
+  `Task not found`) sets nothing. One whose result is not in the transcript yet
+  counts.
 - A later value replaces an earlier one, and `null` clears it. A value that is not
   a non-empty string counts as no id, and so does naming the key with one in the
   closing call. Another task's id is never used, and a `TaskCreate` that reuses a
   task id starts without the older task's value.
 - With an id, a pasted block counts only when its `session_id:` line equals it, and
-  a direct call only when its `session_id` input does. The last such signal gives
+  a direct call only when its `session_id` input does and its result holds a
+  verdict. The last such signal gives
   the verdict, so another session's later pass does not hide a `fail`. The comment
   scan and the no-session rule look only at that session's calls.
 

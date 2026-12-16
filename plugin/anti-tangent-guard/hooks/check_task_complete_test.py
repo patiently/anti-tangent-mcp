@@ -55,8 +55,13 @@ def metadata(value):
     return {} if value is UNSET else {"metadata": {ID_KEY: value}}
 
 
-def update(task=TASK, stored=UNSET, **fields):
-    return tool_use("TaskUpdate", "update", {"taskId": task, **fields, **metadata(stored)})
+def update(task=TASK, stored=UNSET, call_id="update", **fields):
+    return tool_use("TaskUpdate", call_id, {"taskId": task, **fields, **metadata(stored)})
+
+
+def rejected(call_id, text="Task not found"):
+    """A refused TaskUpdate as the harness records it: the result is not flagged is_error."""
+    return {**tool_result(call_id, text), "toolUseResult": {"success": False, "taskId": TASK, "error": text}}
 
 
 def create(task=TASK, stored=UNSET):
@@ -159,6 +164,15 @@ class CheckTaskCompleteTest(unittest.TestCase):
                                              tool_result("c1", "refused", is_error=True)], "S1")
         self.assertIn("tool error", err)
 
+    def test_direct_call_without_a_verdict_does_not_count_for_a_stored_session(self):
+        call = tool_use(COMPLETION_TOOL, "c1", {"session_id": "S1"})
+        windows = {"no result": [call], "not JSON": [call, tool_result("c1", "Output too large, saved to a file")],
+                   "no verdict": direct("S1", verdict="")}
+        for name, entries in windows.items():
+            with self.subTest(name):
+                self.assert_blocked(MISMATCH, entries, "S1")
+                self.assert_allowed(entries)
+
     def test_comment_scan_reads_only_the_stored_sessions_call(self):
         clean, dirty = diff("Sorted, so lookups can bisect."), diff("Added in PR #4821.")
         hygiene = "COMMENTS CARRYING CHANGE HISTORY"
@@ -190,6 +204,15 @@ class CheckTaskCompleteTest(unittest.TestCase):
             ("set again after null", [update(stored=None), update(stored="S1")], UNSET, "S1"),
             ("other tasks", [update("5", "S1"), *create("44", "S1")], UNSET, None),
             ("a reused task id", [update(stored="S1"), *create()], UNSET, None),
+            ("rejected update", [update(stored="S1"), update(stored="S2", call_id="u2"), rejected("u2")], UNSET, "S1"),
+            ("update refused as a tool error", [update(stored="S1"), update(stored="S2", call_id="u2"),
+                                                tool_result("u2", "refused", is_error=True)], UNSET, "S1"),
+            ("rejected update in a subagent", [update(stored="S1"), update(stored="S2", call_id="u2"),
+                                               tool_result("u2", "Task not found")], UNSET, "S1"),
+            ("rejection recorded after a later update", [update(stored="S2", call_id="u2"),
+                                                         update(stored="S1", call_id="u3"), rejected("u2")], UNSET, "S1"),
+            ("accepted update", [update(stored="S2"), update(stored="S1", call_id="u2"),
+                                 tool_result("u2", "Updated task #4 metadata")], UNSET, "S1"),
             ("not a string", [update(stored=7)], UNSET, None),
             ("empty", [update(stored="")], UNSET, None),
             ("a list in the closing call", [], ["S1"], None),

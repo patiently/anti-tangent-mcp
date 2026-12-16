@@ -99,7 +99,7 @@ func TestValidatePlan_SpecBytesCountTowardThePayloadCap(t *testing.T) {
 	h, sr := roundHandlers(t, 8)
 	plan := buildPlanWithNTasks(1)
 	spec := specFile(t, strings.Repeat("s", 200))
-	h.deps.Cfg.PlanMaxPayloadBytes = len(plan) + 100
+	h.deps.Cfg.PlanMaxPayloadBytes = len(plan) + 199
 
 	pr := validatePlanRound(t, h, ValidatePlanArgs{PlanText: plan, SpecPath: spec})
 

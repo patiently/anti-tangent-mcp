@@ -99,7 +99,7 @@ more
 
 `````
 
-Check the spec's acceptance criteria against the plan's tasks. When a spec acceptance criterion is owned by no task, emit ONE plan-level finding with `category: missing_acceptance_criterion`, `criterion: spec_criterion_unowned`, `severity: major`, and one `evidence` line per unowned criterion, quoting that criterion. Emit nothing when every criterion has an owning task.
+Check the spec's acceptance criteria against the plan's tasks. When a spec acceptance criterion is owned by no task, emit ONE plan-level finding with `category: missing_acceptance_criterion`, `criterion: spec_criterion_unowned`, `severity: major`, and one `evidence` line per unowned criterion, quoting that criterion. Emit nothing when every criterion has an owning task. For `spec_criterion_unowned`, quoting the spec criterion satisfies the ground rule that `evidence` must be tied to plan text; every other finding keeps that rule.
 
 ### Over-building
 

@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `validate_plan` accepts `spec_path`, the absolute path of the spec the plan implements. The server reads it (within `ANTI_TANGENT_PLAN_ROOTS` when set; a relative, unreadable, out-of-roots, empty or secret-gate-refused file fails the call). The single-call and plan-level prompts carry its text and ask for a criterion no task owns, reported as a major `spec_criterion_unowned`; the per-task chunk prompts do not carry it. Its bytes count toward the plan payload cap, and a changed spec reviews every task again on a round that names `plan_run_id`.
-- Plan task headers `**Depends on:**` and `**Tier:**`. When any task carries either (an empty header line counts), `validate_plan` checks them with no reviewer call and reports major `other` findings: `depends_on_unknown`, `depends_on_cycle`, `parallel_file_overlap` (two tasks with no dependency path between them list the same `**Files:**` entry) and `tier_invalid`. A plan with neither header is checked as before.
+- Plan task headers `**Depends on:**` and `**Tier:**`. When any task carries either (an empty header line counts), `validate_plan` checks them with no reviewer call and reports major `other` findings: `depends_on_unknown`, `depends_on_cycle`, `parallel_file_overlap` (two tasks with no dependency path between them list the same `**Files:**` entry) and `tier_invalid`. When a plan has a `**Depends on:**` header, the single-call and plan-level prompts tell the reviewer to judge task order by the headers, not by the order of the headings. A plan with neither header is checked as before.
 - The tier rule shown to reviewers, shared by `validate_task_spec` and `validate_plan`, lets a task that follows a repository pattern named in its Context run below frontier: `cheap` with at most 4 acceptance criteria, else `standard`, never for work that meets the COMPLEX bar. `validate_task_spec` also flags a `cheap` task that is neither a fix round nor work following such a pattern, and `validate_plan` can now raise a major `tier_underprovisioned` on a task whose `**Tier:**` is `cheap` or `standard`.
 - `anti-tangent-protocol` 0.9.0: `controller.md` gains "Splitting a spec" (when to split a spec into parallel tasks, and how to run them in waves), `authoring.md` gains §3.12 (Depends on, Tier and the optional `## Implementation outline`), and the detail of §5.6 to §5.8 moves to `docs/team-setup/plan-review-args.md`. It needs anti-tangent-mcp 0.35.0 or later.
 - `anti-tangent-guard` 0.10.0: when a task's metadata carries `anti_tangent_session_id`, the completion gate counts only that session's reviews, reads background subagent reports (task notifications) as well, and blocks the close when none matches. Without the key nothing changes.
@@ -19,18 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `task_order_contradiction` is no longer raised when the modifying task depends on a later-placed task that creates the path.
 - Plugin versions: `anti-tangent-guard` 0.10.0, `anti-tangent-protocol` 0.9.0, marketplace 0.16.0.
+- **Integrators (claude-sandbox).** Not built in this repository. When a sandbox moves to this version:
+  1. `/review-now` records by the `anti-tangent-plan-run:` line, and gives each finding to the task whose `**Files:**` lists the finding's file, falling back to the lowest task index.
+  2. `brainstorm` writes the optional Implementation outline and drops "One subagent builds the whole spec; do not split it per step".
+  3. The managed CLAUDE.md block points at "Splitting a spec" instead of saying "one implementer subagent per spec" and telling controllers to skip `validate_plan`.
 
 ### Security
 
 - What auto-executes, for a guard pin bump: `check-task-complete` (already registered on `TaskUpdate`) additionally reads the `anti_tangent_session_id` metadata of the task being closed, from the hook input and from the `TaskCreate` and `TaskUpdate` calls in the session transcript it already scans. When an id is stored it also reads the background subagent reports (`task-notification` entries) in that transcript. The stored id is written to its existing trace log line and shown in its block message. It runs `jq` two more times, and no program it did not already run. No network call, credential read or new file write.
-
-### Integrators (claude-sandbox)
-
-Not built in this repository. When a sandbox moves to this version:
-
-1. `/review-now` records by the `anti-tangent-plan-run:` line, and gives each finding to the task whose `**Files:**` lists the finding's file, falling back to the lowest task index.
-2. `brainstorm` writes the optional Implementation outline and drops "One subagent builds the whole spec; do not split it per step".
-3. The managed CLAUDE.md block points at "Splitting a spec" instead of saying "one implementer subagent per spec" and telling controllers to skip `validate_plan`.
 
 ## [0.33.0] - 2026-12-10
 

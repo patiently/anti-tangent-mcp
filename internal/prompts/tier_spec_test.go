@@ -55,3 +55,41 @@ func TestPlanPrefixSharedWithSpec(t *testing.T) {
 	assert.True(t, strings.HasPrefix(findings.UserSuffix, planSuffixMarker))
 	assert.Contains(t, findings.UserSuffix, tierSpecText)
 }
+
+func TestPlanLevelPrompts_DependsOnHeadersGiveTheOrder(t *testing.T) {
+	const rule = "the order of the headings does not"
+	plan := func(header string) PlanInput {
+		return PlanInput{
+			PlanText: strings.Replace(tierSpecPlan, "### Task 1: do thing\n", "### Task 1: do thing\n\n"+header+"\n", 1),
+			SpecPath: "/r/spec.md", SpecText: tierSpecText, TierTasks: tierTasks,
+		}
+	}
+	cases := []struct {
+		name, header string
+		want         bool
+	}{
+		{"later task", "**Depends on:** Task 2", true},
+		{"empty header", "**Depends on:**", true},
+		{"no header", "", false},
+		{"tier only", "**Tier:** cheap", false},
+		{"fenced", "```markdown\n**Depends on:** Task 2\n```", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := plan(tc.header)
+			single, err := RenderPlan(in)
+			require.NoError(t, err)
+			findings, err := RenderPlanFindingsOnly(in)
+			require.NoError(t, err)
+			chunk, err := RenderPlanTasksChunk(PlanChunkInput{PlanText: in.PlanText, ChunkTasks: tierSpecTasks})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.want, strings.Contains(single.User, rule), "single call")
+			assert.Equal(t, tc.want, strings.Contains(findings.UserSuffix, rule), "findings only")
+			assert.Equal(t, chunk.UserPrefix, findings.UserPrefix)
+			assert.NotContains(t, findings.User, "tier_underprovisioned")
+			assert.Contains(t, single.User, "spec_criterion_unowned")
+			assert.Contains(t, single.User, "tier_underprovisioned")
+		})
+	}
+}

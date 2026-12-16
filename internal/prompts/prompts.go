@@ -327,6 +327,12 @@ type PlanInput struct {
 	SpecText  string
 }
 
+// HasDependsOn reports whether a task of the plan has a **Depends on:**
+// header. Only the plan-level sections after the shared prefix read it.
+func (in PlanInput) HasDependsOn() bool {
+	return planparser.HasDependsOnHeader(in.PlanText)
+}
+
 // TierTask is a plan task the controller declared on a tier below frontier.
 type TierTask struct {
 	Title string

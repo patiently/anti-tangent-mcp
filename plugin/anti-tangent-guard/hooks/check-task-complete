@@ -83,8 +83,9 @@
 # positional-extraction / tool-scoping / last-block-wins code path a pasted
 # marker block goes through, rather than a second, parallel algorithm. A
 # result that fails to parse as JSON, or whose "tool" field is not
-# "validate_completion", contributes nothing — the pre-existing `called`
-# signal still covers that case.
+# "validate_completion", contributes no verdict. The `called` signal
+# passes such a close when the task has no stored session id; with one, the
+# close needs a verdict.
 set -uo pipefail
 
 # The comment-hygiene scan below reuses comment_scan.py, which lives beside
@@ -251,6 +252,17 @@ def result_chunks(block):
     return [inner] if isinstance(inner, str) else [
         ic.get("text", "") for ic in (inner or []) if isinstance(ic, dict) and ic.get("type") == "text"]
 
+def update_rejected(entry, block):
+    """Whether a TaskUpdate tool_result says the update was not applied.
+
+    The harness does not set is_error on a refused update: it reports success
+    false beside the message, and a subagent transcript has only the text.
+    """
+    outcome = entry.get("toolUseResult")
+    return (block.get("is_error") is True
+            or (isinstance(outcome, dict) and outcome.get("success") is False)
+            or "".join(result_chunks(block)).strip() == "Task not found")
+
 def stored_session_id(closing_meta):
     """The anti_tangent_session_id the closing task holds, or "".
 
@@ -259,13 +271,19 @@ def stored_session_id(closing_meta):
     that names the key always replaces the value, and null or any other
     unusable value leaves the task with none. A TaskCreate starts the task
     afresh: a task id used again must not inherit the id of the older task.
+    A rejected update sets nothing; one with no result yet counts.
     """
     if ID_KEY in closing_meta:
         return usable_id(closing_meta[ID_KEY])
-    current, created = "", {}
+    # values holds (update call id, value) in call order, so dropping a rejected
+    # update leaves the one before or after it in force. pending holds the ids
+    # of updates still without a result.
+    values, pending, created = [], set(), {}
     for line in lines:
         # Transcripts run to many megabytes; parse only lines that can matter.
-        if ID_KEY not in line and "TaskCreate" not in line and "created successfully" not in line:
+        # A result line does not repeat the key, only the id of its call.
+        if (ID_KEY not in line and "TaskCreate" not in line and "created successfully" not in line
+                and not any(call_id in line for call_id in pending)):
             continue
         try:
             entry = json.loads(line)
@@ -280,14 +298,22 @@ def stored_session_id(closing_meta):
                     if c.get("name") == "TaskCreate":
                         created[c.get("id")] = usable_id(meta.get(ID_KEY))
                     elif c.get("name") == "TaskUpdate" and str(inp.get("taskId", "")) == task_id and ID_KEY in meta:
-                        current = usable_id(meta[ID_KEY])
-                elif entry["type"] == "user" and c.get("type") == "tool_result" and c.get("tool_use_id") in created:
-                    m = TASK_CREATED_RE.match("".join(result_chunks(c)))
-                    if m and m.group(1) == task_id:
-                        current = created[c["tool_use_id"]]
+                        values.append((c.get("id"), usable_id(meta[ID_KEY])))
+                        if c.get("id"):
+                            pending.add(c["id"])
+                elif entry["type"] == "user" and c.get("type") == "tool_result":
+                    call_id = c.get("tool_use_id")
+                    if call_id in pending:
+                        pending.discard(call_id)
+                        if update_rejected(entry, c):
+                            values = [v for v in values if v[0] != call_id]
+                    elif call_id in created:
+                        m = TASK_CREATED_RE.match("".join(result_chunks(c)))
+                        if m and m.group(1) == task_id:
+                            values = [(call_id, created[call_id])]
         except Exception:
             continue
-    return current
+    return values[-1][1] if values else ""
 
 # When set, only signals of this session count; when empty, any session does.
 expected = stored_session_id(json.loads(sys.argv[3] or "{}"))
@@ -926,7 +952,9 @@ if [[ "$COMPLETION_GUARD" == "0" ]]; then
     exit 0
 fi
 
-if [[ "$CALLED" == "true" || "$BLOCK" == "true" ]]; then
+# A stored id asks for a verdict from that session. A call whose result is
+# missing or unreadable shows only that a review was asked for.
+if [[ -n "$VERDICT" || ( -z "$EXPECTED" && ( "$CALLED" == "true" || "$BLOCK" == "true" ) ) ]]; then
     trace "$TASK_ID" "pass" "called=$CALLED block=$BLOCK"
     exit 0
 fi
