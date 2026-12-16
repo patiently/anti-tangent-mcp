@@ -525,6 +525,7 @@ func TestStats_RejectedCallsRecordTheirInput(t *testing.T) {
 	progress, spec := last["check_progress"], last["validate_task_spec"]
 	assert.Equal(t, size, progress.PayloadBytes)
 	assert.True(t, spec.AgentCode)
+	assert.Equal(t, "fail", spec.Verdict)
 }
 
 func TestStats_AgentCode(t *testing.T) {
