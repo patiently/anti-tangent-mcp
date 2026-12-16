@@ -123,8 +123,8 @@ branch and index. Each prompt carries the §4.2 clause,
   implementers for it, store the last one's session id as the gate's `anti_tangent_session_id`
   before closing it.
 
-After a gate or close that skips these steps, or lacks the stored session's passing (or overridden)
-review, the guard tells you to reopen it. A lightweight dispatch has no id: run it in the foreground, or use the full clause.
+Once closed, the guard says to reopen a gate that skipped these steps or a task lacking its stored
+session's passing or overridden review. A lightweight dispatch has no id: run it in the foreground, or use the full clause.
 
 **Report.** After the last task, call `plan_run_report`. The pull request carries
 `anti-tangent-plan-run:`, no session lines (outcome.md).
