@@ -101,6 +101,14 @@ type Ruling struct {
 	Text      string
 }
 
+// TextMatch is the state of one text_matching finding. Open is false once a
+// complete review of a diff no longer raised it. RaisedAt is the session's
+// TextMatchRevision when a review last raised it.
+type TextMatch struct {
+	Open     bool
+	RaisedAt int
+}
+
 type Session struct {
 	ID           string
 	CreatedAt    time.Time
@@ -149,6 +157,16 @@ type Session struct {
 	// the stats event file for this session, so a call that sends the same
 	// result again does not record the run a second time.
 	CodesceneEventKey string
+	// AgentCode is set when the task was declared as code that builds model
+	// input or acts on what a person or a model wrote. Such a task's diffs are
+	// checked for matching on free-form text.
+	AgentCode bool
+	// TextMatches holds the base id of every text_matching finding a review on
+	// this session raised. A closed id stays, so a ruling that names it is
+	// still recognised as one no ruling can settle.
+	TextMatches map[string]TextMatch
+	// TextMatchRevision counts the updates to TextMatches.
+	TextMatchRevision int
 	// OverBuildingAnswered is set once a validate_completion on the session
 	// carried a finding_responses answer to an over_building finding, and
 	// never cleared: an answer is sent once, and must still stand on the

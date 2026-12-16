@@ -33,6 +33,7 @@
               "correctness",
               "test_adequacy",
               "boundary_violation",
+              "text_matching",
               "kb_gap",
               "ambiguous_pick",
               "missing_index_entry",

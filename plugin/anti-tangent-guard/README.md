@@ -1,30 +1,32 @@
 # anti-tangent-guard
 
-Five hooks enforcing anti-tangent-mcp's conventions. Four are on by default: a `PostToolUse` hook that
+Six hooks enforcing anti-tangent-mcp's conventions. Five are on by default: a `PostToolUse` hook that
 mandates the `validate_completion` gate at task close, blocks a full-protocol
 close that ran with no task session, and detects when submitted diffs add
 comments carrying change history; a `PreToolUse` hook on `Edit`/`Write`/
 `NotebookEdit` that refuses a dispatched implementer's first edit until
 `validate_task_spec` has been called; a `PreToolUse` hook that prevents
-such comments from being written in the first place; and a `PostToolUse` hook
+such comments from being written in the first place; a `PostToolUse` hook
 on `Edit`/`Write`/`NotebookEdit` that asks a task, once, for a
-`check_progress` call when it reaches ten edits without one.
+`check_progress` call when it reaches ten edits without one; and a
+`PreToolUse` hook on `Bash` that refuses `git push` and `gh pr create` while
+a `text_matching` finding is open without a human override.
 
 Two more behaviours are **off by default** and turned on together by one switch,
 `ANTI_TANGENT_EDIT_GATE` (`off`, `subagents` or `all`): the start gate widens into an
 **edit gate** covering every subagent, or every session including the main one, and the
-fifth hook, on `Stop` and `SubagentStop`, adds a **stop check** that asks a session to close
+sixth hook, on `Stop` and `SubagentStop`, adds a **stop check** that asks a session to close
 the task it opened before it stops, blocking the stop once per stretch of edits. They exist for a spec-driven workflow with no plan, where no
 `TaskUpdate` ever fires. See "Edit gate (opt-in)" and "Stop check (opt-in)" below.
 
 ## Active on install
 
-Four of its hooks are active with no configuration step. As soon as it is
+Five of its hooks are active with no configuration step. As soon as it is
 installed, every `TaskUpdate` call is watched for the completion gate, every
 `Edit`/`Write`/`NotebookEdit` call inside a dispatched subagent is watched for
 the start gate, and every `Edit`/`Write` call is intercepted for the write-time
-comment-hygiene scan, and each of those edits is counted toward the progress
-reminder — there is nothing further to turn on. The `Stop`/`SubagentStop` hook is
+comment-hygiene scan, each of those edits is counted toward the progress
+reminder, and every `Bash` call is checked for a push or a new pull request — there is nothing further to turn on. The `Stop`/`SubagentStop` hook is
 registered too, but with `ANTI_TANGENT_EDIT_GATE` unset it exits before reading its input.
 
 ## What it does, and what it does not do
@@ -86,7 +88,21 @@ which reports it adds. It blocks
    tool result arrives JSON-marshalled, with the summary block's newlines
    surviving only as escapes inside one JSON string, so the hook parses that
    JSON directly for `verdict` rather than pattern-matching the escaped
-   text.
+   text. One `fail` is let through: when the only critical or major findings
+   are `text_matching` ones and the human overrode every open id. The server
+   cannot see an override, so that verdict never turns to `pass`. The hook
+   reads the review and the overrides from the main and subagent transcripts
+   with the ship gate's own code (see "Ship gate" below), and traces one
+   `override | <id> <reason>` line per id. When the review is not in those
+   transcripts, or the session's latest `validate_completion` result has no
+   `human_override_required` list (the server answers so once the session has
+   expired), the `fail` stands. A task that was reopened needs a new
+   `validate_completion` call before the re-close, as any reopened task does;
+   its `fail` is then let through. The call may be a subagent's whose block was
+   pasted, but it has to be made after the reopen: one made earlier, or at a
+   time the transcript does not give, does not count, even when its result came
+   back later. When the session's last `validate_completion` calls overlapped,
+   each one has to meet these conditions.
 3. **The evidence that call submitted adds comment lines carrying change
    history.** A scan of added lines — from the submitted diff, or from git
    for a completion that submits `final_files` — detects comments matching a
@@ -518,6 +534,84 @@ directory the ask cannot be recorded in all exit 0, and the hook's entry in
 `hooks.json` carries a 10-second timeout. Kill switch:
 `ANTI_TANGENT_PROGRESS_GUARD=0`.
 
+## Ship gate (PreToolUse hook)
+
+`check-ship` fires before every `Bash` call and acts on two commands: `git push` and
+`gh pr create`. It refuses them (`exit 2`) while a `text_matching` finding is open that the
+human has not overridden. Such findings exist only in tasks whose `validate_task_spec` passed
+`agent_code: true`, so without one the hook allows everything. Needs anti-tangent-mcp 0.34.0
+or later: an older server never reports an open finding.
+
+**Which commands.** The command is split at `;`, `&`, `&&`, `||`, `|`, parentheses and newlines,
+with quoted text left whole and shell comments dropped. Leading `VAR=value` words and shell words such as `if` and `then`
+are skipped, and so are options before the subcommand, with the values they take
+(`git -C <dir> push`, `gh -R <repo> pr create`). A command that cannot be tokenised is split
+without regard to quotes, a heredoc line that reads `git push` counts, and comments stay in a
+command that has a heredoc, or that follow an expansion too involved for the hook to find its end:
+each only causes a check, and a check refuses only when a finding is open. Python starts only for a
+command that could name `push` or `create` once its quotes and backslashes are taken out.
+
+**What is open.** The hook reads the main session's transcript and every transcript in its
+`subagents/` directory. An id is open once a `check_progress` or `validate_completion` result lists
+it under `human_override_required`. It closes when a review on the same `session_id` that was called
+after that result returned no longer lists it. Both times come from the transcript. A review called
+earlier, or whose call or result has no usable time, closes nothing: it may have run before the id
+was raised, even when its own result came back last. So when reviews on one session overlap, a fixed
+finding can stay open until one more review is run. An id listed by a result that has no usable time
+is not closed by any review. A result without the list changes nothing. A session is ignored once a
+`validate_task_spec` with the same `task_title` and `agent_code: true`, called after the session's
+own `validate_task_spec` returned, opened a different session.
+
+**How a human overrides one.** Submit this on a line of its own, in the main session:
+
+```
+allow text-matching f_ab12cd34: SMS opt-out is a carrier rule
+```
+
+It may be part of a longer message. The reason is required, and the id's `-2` style suffix does
+not matter. It counts when you typed it, queued it while Claude was working, or accepted a
+suggested prompt holding it, and only after the finding was first listed by a result whose time the
+transcript gives. It does not count in
+model text, tool output, a message from another session or agent, a prompt that launched the
+session from the SDK or a handover, a compaction summary, or a subagent's transcript. Neither
+does a controller ruling. The override lives in the transcript and as one trace line; the server
+never sees it and keeps listing the id.
+
+**Limits.** This is a drift guard, not an adversarial control.
+
+- It sees only the command text of the agent's own `Bash` calls. It does not see a push made by a
+  script, `bash -c`, a wrapper such as `sudo` or `timeout`, backticks or a quoted `$(...)`, an
+  alias (a git or shell one, or `gh pr new`), another tool, another terminal or another session.
+- It does not see a finding recorded in another top-level session, including this one's own
+  before `/clear`.
+- It does not read a review result that Claude Code stored as a pointer to a file when the record
+  has no `toolUseResult` holding the full text.
+- A `validate_completion` whose diff leaves the matcher's file out closes the finding.
+- When a task is dispatched again with `agent_code: true`, the old session's findings stop
+  counting as soon as the new session exists, so nothing blocks until the new one is reviewed.
+- When it is dispatched again without `agent_code: true`, the new session is never checked for text
+  matching, so it replaces nothing: the old findings stay open and the push stays refused, even when
+  the matcher is gone. Dispatch it once more with the flag, or override the ids.
+- A fix made in a session with another `task_title` closes nothing: the finding closes in the
+  session that raised it, or when the task is dispatched again under the identical title with
+  `agent_code: true`.
+- An open id refuses every `git push` and `gh pr create` in the conversation, whatever repository
+  or branch it targets.
+- An id names a file and a function, not one matcher. An override therefore also covers a matcher
+  added to the same function later. Tracked as
+  [#116](https://github.com/patiently/anti-tangent-mcp/issues/116). Findings whose
+  criterion names no file and function (the server adds a `criterion_malformed` note) can share
+  one id, so one override can cover unrelated matchers.
+- An accepted suggestion counts as yours, though a model may have written the reason. Read it
+  before accepting.
+- It depends on the fields Claude Code records for a human turn. If a version records them
+  differently, overrides stop counting and the push stays refused; the kill switch is the way out.
+- An agent that edits its own transcript file can forge an override.
+
+Every failure allows: no `python3`, an unreadable main transcript or a malformed payload exits 0,
+and the hook's entry in `hooks.json` carries a 10-second timeout. A subagent transcript that
+cannot be read is skipped with a trace line. Kill switch: `ANTI_TANGENT_TEXT_MATCH_GUARD=0`.
+
 ## Write-time comment guard (PreToolUse hook)
 
 A `PreToolUse` hook on `Edit` and `Write` tool calls scans added lines in the
@@ -897,6 +991,10 @@ exempt.
 `0` turns off the stop check alone. Any other value, or unset, leaves it governed by
 `ANTI_TANGENT_EDIT_GATE`.
 
+### `ANTI_TANGENT_TEXT_MATCH_GUARD`
+
+`0` turns off the ship gate alone. Any other value, or unset, leaves it on.
+
 ### `ANTI_TANGENT_PROGRESS_EDITS`
 
 How many edits a task makes after `validate_task_spec` before the progress
@@ -923,6 +1021,8 @@ number above zero is ignored and the default applies.
 - `ANTI_TANGENT_PROGRESS_GUARD=0` disables the progress reminder
   (`PostToolUse` on `Edit`/`Write`/`NotebookEdit`) and nothing else. It is not
   one of the three switches above: the reminder is a separate hook.
+- `ANTI_TANGENT_TEXT_MATCH_GUARD=0` disables the ship gate (`PreToolUse` on
+  `Bash`) and nothing else. It is a separate hook too.
 - `ANTI_TANGENT_JEV` unset or not exactly `1` disables the semantic tier alone,
   leaving the pattern tier, the completion gate and the start gate untouched.
   It has no bearing on the `PostToolUse` hook or the three switches above:
@@ -1005,7 +1105,8 @@ line emitted before the payload was read — the kill-switch skip, the
 missing-`jq`/`python3` skip — where the hook genuinely does not know it yet),
 the task id for `check-task-complete` (or `?` if the hook exited before
 reaching one), and the decision plus its reason (e.g. `skip | no-jq`,
-`pass | called=true block=false`, `block | verdict-fail`). The close-time
+`pass | called=true block=false`, `block | verdict-fail`). A failed verdict the human's overrides cover traces
+`override | <id> <reason>` first. The close-time
 hook's no-session block (condition 4) traces `block | no-session`, and its
 stored-id block (condition 5) `block | session-mismatch`.
 
@@ -1034,6 +1135,15 @@ last edit), `skip | already-continued` (`stop_hook_active`),
 was not made), `skip | no-python3`, `skip | no-body`, and
 `error | python-exit=N` (which includes an exit 2 with no trace word). With the
 switch off, and for a main-session `Stop` under `subagents`, it writes nothing.
+
+`check-ship` carries the tag `ship` and the same `s=<session>.<agent>` session column. Its
+events: `start` (a gated command is being checked; with no line after it, the check was
+killed, usually by the hook's timeout, and the command went ahead), `block | <ids>` (refused, with the ids that have no override),
+`override | <id> <reason>` (allowed; one line per overridden id, the reason cut to 200
+characters), `pass | none-open`, `skip | unreadable-transcript`,
+`skip | bad-payload` (the hook input was not a JSON object), `skip-file | <name>` (one
+subagent transcript was skipped), `skip | no-python3`, `skip | no-body`, and
+`error | python-exit=N`. A command that is neither gated subcommand writes nothing.
 
 The close-time hook adds `skip | not-protocol-task` for a close whose window
 shows no protocol task.
@@ -1123,7 +1233,8 @@ bash evals/run.sh
 ```
 
 Runs the hooks' own unit tests (`hooks/*_test.py`) first, then the full eval
-suite (237 cases) against all five hook scripts, and exits non-zero on either — the
+suite (242 cases) against the other five hook scripts (`check-ship` is covered by its unit
+tests, which run the real wrapper and also the close of a task whose findings were overridden), and exits non-zero on either — the
 cases cover check-task-complete's first four block conditions (the third being its
 own close-time comment-hygiene scan, the fourth being the no-session rule),
 check-comment-write's write-time comment-hygiene guard — both the pattern

@@ -7,9 +7,11 @@ hook on `TaskUpdate`: whenever a protocol task's status flips to `completed`, th
 scans the transcript window for that task for a pass signal — either a
 direct `mcp__anti-tangent__validate_completion` call, or a pasted
 `summary_block` tagged `tool: validate_completion`. **This is why
-implementers must paste the block verbatim (§4.2 step 3 of [`implementer.md`](../protocol/implementer.md)): a controller-side
-hook cannot see inside a subagent's own session, so the pasted block is the
-only trace it has that the gate ran.**
+implementers must paste the block verbatim (§4.2 step 3 of [`implementer.md`](../protocol/implementer.md)): when
+the gate ran in a subagent's own session, the pasted block is the only proof
+the gate ran that the hook accepts.** On `verdict: fail` the hook also reads
+the subagents' transcripts, beside the main one, for that review and the
+human's overrides of its findings.
 
 `PostToolUse` fires after the status change has already landed, so the hook
 cannot prevent the close — this is post-close detection plus a mandated
@@ -33,6 +35,13 @@ the message asks for — the findings, the flagged comment, the missing session 
 re-run `validate_completion`, then re-close. The fifth has a shorter one for a
 redispatched task, whose stored id is out of date: close it again with the
 corrected id in `metadata`, without reopening it.
+
+A `verdict: fail` whose only critical or major findings are `text_matching` ones
+the human overrode is let through, for a task with a stored id too when the
+failing review is that session's own. If the task was reopened,
+`validate_completion` has to run again before the re-close, and its `fail` is
+then accepted; a review called before the reopen is not, even when its result
+came back later.
 
 **Store the session id when tasks run in parallel.** Write the implementer's
 `session_id` to the task's metadata as `anti_tangent_session_id`, in the closing
@@ -78,3 +87,12 @@ writes. Kill switch: `ANTI_TANGENT_COMMENT_GUARD=0` — separate
 from `ANTI_TANGENT_COMPLETION_GUARD` above, and it also disables the
 completion guard's own close-time comment scan. See the guard plugin's
 README for what the write-time scanner can and cannot see.
+
+**It also installs a `PreToolUse` hook on `Bash`, `check-ship`.** It refuses
+`git push` and `gh pr create` while a `text_matching` finding of an
+`agent_code` task is open and the human has not submitted
+`allow text-matching <id>: <reason>` in the main session. Requires a server
+≥ 0.34.0; with an older one nothing is ever open. A failure of the hook itself
+(no `python3`, an unreadable transcript, a malformed payload) allows the command. Kill switch:
+`ANTI_TANGENT_TEXT_MATCH_GUARD=0`, which turns off this hook alone. What it
+cannot see is listed under "Ship gate" in the guard plugin's README.

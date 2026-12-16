@@ -34,7 +34,8 @@ func agentNetworkTasks(t *testing.T) []planparser.RawTask {
 }
 
 func TestRenderPre_WithBoundaryRules_Golden(t *testing.T) {
-	out, err := RenderPre(PreInput{Spec: boundarySpec()})
+	declared := false
+	out, err := RenderPre(PreInput{Spec: boundarySpec(), AgentCode: &declared})
 	require.NoError(t, err)
 	golden(t, "pre_with_boundary_rules", out.System+"\n---USER---\n"+out.User)
 }

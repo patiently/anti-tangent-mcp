@@ -115,7 +115,7 @@ If unsure, look for acceptance criteria. None → no protocol. Don't fire the to
 
 **Finding categories.** Reviewer set (authoritative enum: `internal/verdict/verdict.go`):
 
-- Spec / lifecycle: `missing_acceptance_criterion`, `scope_drift`, `ambiguous_spec`, `unaddressed_finding`, `quality`, `convention_deviation`, `attestation_contradiction`, `unverifiable_codebase_claim`, `contradicted_codebase_claim`, `correctness`, `test_adequacy`, `boundary_violation`, `other`.
+- Spec / lifecycle: `missing_acceptance_criterion`, `scope_drift`, `ambiguous_spec`, `unaddressed_finding`, `quality`, `convention_deviation`, `attestation_contradiction`, `unverifiable_codebase_claim`, `contradicted_codebase_claim`, `correctness`, `test_adequacy`, `boundary_violation`, `text_matching`, `other`.
 - Evidence: `insufficient_evidence` — an AC the submitted evidence cannot settle (also `extract_project_knowledge`). Server-only: `malformed_evidence`, `codescene_not_run`, `codescene_skipped`, `diff_required`; agent-network notes: `authoring.md` §3.11.
 - Operational: `session_not_found`, `payload_too_large`.
 - Project-knowledge: `kb_gap`, `ambiguous_pick`, `missing_index_entry` (prime); `redundant_proposal`, `contradicts_existing` (extract).

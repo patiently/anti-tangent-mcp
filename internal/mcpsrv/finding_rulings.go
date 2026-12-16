@@ -98,7 +98,8 @@ func sameAsID(f verdict.Finding, shown map[string]bool) string {
 // findings a ruling can settle: the reviewer's, and a deterministic finding a
 // controller can prove wrong, such as validate_plan's task-order check. An
 // advisory about this call's own input reports something a resubmission fixes,
-// which no ruling settles.
+// which no ruling settles. A text_matching finding is never covered: only the
+// human overrides one.
 func waiveRuled(fs []verdict.Finding, taskKey string, rulings map[string]session.Ruling, shown map[string]bool) ([]verdict.Finding, []verdict.WaivedFinding) {
 	if len(rulings) == 0 {
 		return fs, nil
@@ -106,6 +107,10 @@ func waiveRuled(fs []verdict.Finding, taskKey string, rulings map[string]session
 	kept := make([]verdict.Finding, 0, len(fs))
 	var waived []verdict.WaivedFinding
 	for _, f := range fs {
+		if f.Category == verdict.CategoryTextMatching {
+			kept = append(kept, f)
+			continue
+		}
 		r, ok := rulings[verdict.Fingerprint(f.Category, taskKey, f.Criterion)]
 		if !ok {
 			if id := sameAsID(f, shown); id != "" {
@@ -183,14 +188,19 @@ func (c *carriedMinors) drop(id string) bool {
 // major findings may always take it. An unanswered critical or major repeat
 // stays unmarked: it is an open finding, not a dispute. Returns the prior IDs
 // the critical and major repeats raise again, each once, in order, and clears
-// same_as on every finding once read.
+// same_as on every finding once read. A repeat of or by a text_matching finding
+// is never among them: escalation asks for a ruling, and none settles one.
 func markRepeats(fs []verdict.Finding, prior []prompts.PriorFinding, shown map[string]bool) []string {
+	textMatch := map[string]bool{}
 	answered := map[string]bool{}
 	answeredByFingerprint := map[string]string{}
 	var carried carriedMinors
 	priorMinor := map[string]bool{}
 	takenByMinor := map[string]bool{}
 	for _, p := range prior {
+		if p.Category == verdict.CategoryTextMatching {
+			textMatch[p.ID] = true
+		}
 		if p.Severity == verdict.SeverityMinor {
 			priorMinor[p.ID] = true
 			carried.left = append(carried.left, p)
@@ -230,6 +240,9 @@ func markRepeats(fs []verdict.Finding, prior []prompts.PriorFinding, shown map[s
 			f.RepeatOf = carried.take(*f, shown)
 		}
 		f.SameAs = nil
+		if f.Category == verdict.CategoryTextMatching || textMatch[f.RepeatOf] {
+			continue
+		}
 		if f.RepeatOf != "" && (f.Severity == verdict.SeverityCritical || f.Severity == verdict.SeverityMajor) {
 			escalate = appendUnique(escalate, f.RepeatOf)
 		}
@@ -402,8 +415,12 @@ func buildCompletionReview(state session.ReviewState, preFindings, known []verdi
 		cr.rulings[fp] = r
 	}
 
-	var unknownRulings, overCap []string
+	var unknownRulings, overCap, notApplicable []string
 	for _, e := range rulings {
+		if state.TextMatchIDs[verdict.BaseID(e.FindingID)] {
+			notApplicable = appendUnique(notApplicable, truncate(e.FindingID, maxEchoedIDRunes))
+			continue
+		}
 		if !state.IssuedIDs[e.FindingID] {
 			unknownRulings = appendUnique(unknownRulings, truncate(e.FindingID, maxEchoedIDRunes))
 			continue
@@ -481,6 +498,9 @@ func buildCompletionReview(state session.ReviewState, preFindings, known []verdi
 			"These controller_rulings ids were never issued on this session, so they were ignored: "+
 				strings.Join(unknownRulings, ", ")+".",
 			"Copy each finding id exactly as a response on this task's session showed it; an id from another session or from validate_plan does not apply here."))
+	}
+	if len(notApplicable) > 0 {
+		cr.advisories = append(cr.advisories, textMatchRulingAdvisory(notApplicable))
 	}
 	if len(overCap) > 0 {
 		cr.advisories = append(cr.advisories, ignoredArgumentAdvisory("controller_rulings",

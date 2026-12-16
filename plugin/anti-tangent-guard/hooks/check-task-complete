@@ -218,6 +218,9 @@ except Exception:
 
 last_inprogress = -1
 first_inprogress = -1
+# A reopen is an in_progress after a completed. reopened_at keeps the timestamp
+# of the last one, None when the task was never reopened.
+closed, reopened_at = False, None
 errored_idx = []             # (idx) of validate_completion calls whose result was a tool error
 called_idx, texts, lite_idx = [], [], []   # (idx) of direct calls; (idx, text) of tool_result chunks; (idx) of lightweight markers
 protocol_idx = []            # (idx) of validate_task_spec calls and full-clause dispatches: this is a protocol task
@@ -381,6 +384,10 @@ for idx, line in enumerate(lines):
                         if first_inprogress < 0:
                             first_inprogress = idx
                         last_inprogress = idx
+                        if closed:
+                            closed, reopened_at = False, str(entry.get("timestamp"))
+                    elif tid == task_id and inp.get("status") == "completed":
+                        closed = True
                 elif name == "mcp__anti-tangent__validate_task_spec":
                     protocol_idx.append(idx)
                 elif name in ("Agent", "Task"):
@@ -480,9 +487,12 @@ for b in blocks:
 # whole point. Its verdict is the FIRST verdict: line within that block --
 # the genuine one, always emitted before any finding.
 verdict = ""
+verdict_session = ""
 if qualifying:
     vm = VERDICT_RE.search(qualifying[-1])
     if vm: verdict = vm.group(1)
+    vs = SESSION_RE.search(qualifying[-1])
+    if vs: verdict_session = vs.group(1)
 
 # Did the last completion in the window run without a task session? The
 # latest signal by transcript position wins: the tool_use input of a direct call (a
@@ -803,6 +813,8 @@ if in_window_completions and os.environ.get("ATG_COMMENT_GUARD", "1") != "0":
 
 print(json.dumps({"error": False, "called": called, "call_errored": call_errored,
                   "block_found": bool(qualifying), "verdict": verdict,
+                  "verdict_session": verdict_session,
+                  "reopened_at": reopened_at,
                   "no_session": no_session, "lite_marker": lite_marker,
                   "protocol_task": protocol_task, "expected": expected,
                   "comment_violations": comment_violations,
@@ -836,6 +848,26 @@ CALL_ERRORED=$(echo "$RESULT" | jq -r '.call_errored // false')
 PROTOCOL_TASK=$(echo "$RESULT" | jq -r '.protocol_task // false')
 EXPECTED=$(echo "$RESULT" | jq -r '.expected // ""')
 trace "$TASK_ID" "parsed" "called=$CALLED block=$BLOCK verdict=$VERDICT no_session=$NO_SESSION lite=$LITE_MARKER expected=${EXPECTED:--}"
+
+# The server cannot see a human override, so it answers an overridden
+# text_matching finding with verdict fail for as long as the session lives. The
+# review's findings and the override are read from the transcripts by the ship
+# gate's own reader. Any failure of it leaves the verdict as it is. A pasted
+# block says nothing about when its review ran, so a reopened task hands over the
+# time of the reopen, which the review has to be later than.
+RECLOSE_WHEN="the verdict is pass"
+VERDICT_SESSION=$(echo "$RESULT" | jq -r '.verdict_session // ""')
+OVERRIDE_ARGS=("$TRANSCRIPT" "$VERDICT_SESSION")
+REOPENED_AT=$(echo "$RESULT" | jq -r '.reopened_at // ""')
+[[ -n "$REOPENED_AT" ]] && OVERRIDE_ARGS+=("$REOPENED_AT")
+if [[ "$COMPLETION_GUARD" != "0" && "$VERDICT" == "fail" && -n "$VERDICT_SESSION" ]] &&
+    OVERRIDES=$(python3 -I -B "$PLUGIN_ROOT/hooks/check_ship.py" "${OVERRIDE_ARGS[@]}" 2>/dev/null); then
+    VERDICT="fail-overridden"
+    RECLOSE_WHEN="only the overridden text_matching finding(s) keep the verdict at fail"
+    while IFS=$'\t' read -r ev detail; do
+        trace "$TASK_ID" "$ev" "$detail"
+    done <<< "$OVERRIDES"
+fi
 
 # Recorded unconditionally, before any block/pass branch below, so a broken
 # comment-scan import is visible in the trace log whether the close goes on
@@ -890,7 +922,7 @@ if [[ "$COMMENT_GUARD" != "0" ]]; then
             echo "  1. TaskUpdate taskId=$TASK_ID status=in_progress"
             echo "  2. Fix the flagged comment(s)"
             echo "  3. Call mcp__anti-tangent__validate_completion again with the updated evidence"
-            echo "  4. Re-close once the verdict is pass"
+            echo "  4. Re-close once $RECLOSE_WHEN"
             echo
             echo "(Disable: ANTI_TANGENT_COMMENT_GUARD=0. Trace: $TRACE_LOG)"
         } >&2
@@ -917,6 +949,14 @@ if [[ "$COMPLETION_GUARD" != "0" && "$VERDICT" == "fail" ]]; then
         echo "EXCEPTION: if the response carried submission_defect_only: true, the"
         echo "findings are about what you SUBMITTED, not your code. Attach the"
         echo "missing evidence (a complete final_diff, test output) and re-submit."
+        echo
+        echo "EXCEPTION: if only text_matching findings are critical or major, the"
+        echo "human may override them with the line \`allow text-matching <id>: <reason>\`,"
+        echo "submitted in the main session. Show them the findings and wait; never"
+        echo "write that line yourself. Once each open id has one, re-close. If you"
+        echo "reopened the task, call mcp__anti-tangent__validate_completion again"
+        echo "first: only a call made after the reopen counts, and its fail is then"
+        echo "accepted."
         echo
         echo "(Disable: ANTI_TANGENT_COMPLETION_GUARD=0. Trace: $TRACE_LOG)"
     } >&2

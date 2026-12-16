@@ -28,6 +28,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - What auto-executes, for a guard pin bump: `check-task-complete` (already registered on `TaskUpdate`) additionally reads the `anti_tangent_session_id` metadata of the task being closed, from the hook input and from the `TaskCreate` and `TaskUpdate` calls in the session transcript it already scans. When an id is stored it also reads the background subagent reports (`task-notification` entries) in that transcript. The stored id is written to its existing trace log line and shown in its block message. It runs `jq` two more times, and no program it did not already run. No network call, credential read or new file write.
 
+## [0.34.0] - 2026-12-16
+
+### Added
+
+- `validate_task_spec` accepts `agent_code`, a boolean: `true` when the task's code builds model input or acts on what a person or a model wrote. The session keeps it, and `implementation_guidance` then states that code must not match on free-form text. Left out, the reviewer raises a major `other` / `agent_code_undeclared` finding when the spec describes such code, and `next_action` opens by saying to stop before editing and report it.
+- New finding category `text_matching`, always critical, with `criterion: text_matching:<path>:<symbol>`: on an `agent_code` session, `check_progress` and `validate_completion` report each line a diff adds that matches on free-form text from a person or a model. Matching on structured values, a model-returned enum included, is not reported. Without a diff the check does not run, and the server drops the category wherever it was not asked for; when that leaves a `prime_project_knowledge` or `extract_project_knowledge` verdict with no finding behind it, the verdict falls to what the remaining findings support. A criterion without that shape keeps the finding and adds a minor `criterion_malformed`.
+- `check_progress` accepts `diff` or `diff_path` (an absolute path; not both), the change so far, counted toward the payload cap.
+- `check_progress` and `validate_completion` envelopes of an `agent_code` session carry `human_override_required`, the ids of its open `text_matching` findings (`[]` when there are none), and the summary block prints them. While any is open the verdict is `fail` and `next_action` opens by naming the ids. An id closes only when a complete `validate_completion` review of a diff no longer raises it, and never when another review on the session raised it after that one started.
+- `controller_rulings` never waive a `text_matching` finding: a ruling on one is ignored, with a minor `ruling_not_applicable`. A repeated one never sets `escalate` or `redispatch_tier`.
+- `anti-tangent-guard` 0.9.0: a `PreToolUse` hook on `Bash`, `check-ship`, refuses `git push` and `gh pr create` while a `text_matching` finding is open and the human has not submitted `allow text-matching <id>: <reason>` in the main session. A listed id closes when a review called after that result no longer lists it, so one that overlapped it closes nothing, and a time missing from the transcript never closes an id or makes an override count. A later `validate_task_spec` under the identical `task_title`, called after the session's own had returned, replaces a session, findings included, only when it passed `agent_code: true`. Every failure of the hook allows the command. Kill switch: `ANTI_TANGENT_TEXT_MATCH_GUARD=0`. Its README lists what it cannot see.
+- `anti-tangent-guard` 0.9.0: `check-task-complete` no longer asks to reopen a task whose last `validate_completion` failed only on `text_matching` findings the human has overridden. Any other critical or major finding, an open id without an override, or, on a reopened task, a review that was not called after the reopen still does.
+- `anti-tangent-protocol` 0.8.0: `controller.md` says when to set `agent_code`, how to relay an open finding to the human and when to accept work with an overridden one; it needs anti-tangent-mcp 0.34.0 or later, since an older server rejects `agent_code`. The §4.2 implementer clause passes `agent_code`, sends a diff to `check_progress`, and stops on `agent_code_undeclared`.
+- Stats: `validate_task_spec`, `check_progress` and `validate_completion` events carry `agent_code`, omitted when false, and `agent_code_undeclared` is a counted criterion.
+
+### Changed
+
+- The boundary-rules review and the new text-matching check share one definition of matching on free-form text. The boundary-rules prompt text is unchanged.
+- `anti-tangent-protocol` 0.8.0: the reasons behind the completion-diff recipe move from the §4.2 clause to `docs/team-setup/completion-diff.md`; the clause keeps every instruction.
+
+### Security
+
+- What auto-executes, for a guard pin bump from 0.8.1: a new hook runs before every `Bash` call. For a command that names `push` or `create`, also split by quotes or backslashes, it starts Python, and for a `git push` or `gh pr create` it reads the session's transcript and its subagents' transcripts, and writes to the trace log. `check-task-complete`, on a close whose verdict is `fail`, now reads the subagents' transcripts too. No network call, credential read or other file write.
+
 ## [0.33.0] - 2026-12-10
 
 ### Added

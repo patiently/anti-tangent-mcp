@@ -139,6 +139,34 @@ review. A lightweight dispatch has no id: run it in the foreground, or use the f
 - The suite fails after a wave: attribute it by the failing files and redispatch that task with the
   failure, same tier. If you cannot, stop and ask the human.
 
+### Agent code and human overrides
+
+Needs anti-tangent-mcp 0.34.0 or later: an older server rejects the `agent_code` argument.
+
+Put `agent_code: true` in the brief when the task's code builds model input, or acts on what a
+person or a model wrote, and `agent_code: false` when it does neither. If the implementer stops on
+`agent_code_undeclared`, dispatch the task again with the flag.
+
+On such a task, added code that matches on free-form text draws a critical `text_matching` finding,
+and the summary block lists its id on a `human_override_required:` line. Those ids go to the human,
+never to a ruling: the server ignores a ruling on one. Either send the implementer back to fix the
+matcher, or show the human each id with its evidence and ask them to submit this line as a message
+in your conversation:
+
+`allow text-matching <id>: <reason>`
+
+Never write or suggest the reason yourself. The server cannot see an override, so it keeps listing
+the id with verdict `fail`. Accept the work when every remaining critical or major finding is a
+`text_matching` one the human overrode. With `anti-tangent-guard` installed, `git push` and
+`gh pr create` are refused while an open id has no override.
+
+A fixed matcher closes its id only in the session that raised it, or when a later session opens
+under the identical `task_title` with `agent_code: true`. So send the fix to the same implementer,
+or dispatch the task again under that exact title with the flag. With another title, or without the
+flag, the old id stays open and the push refused. The old ids stop blocking as soon as that flagged
+session opens, before it is reviewed, so get its own `validate_completion` with a complete diff
+before anything is pushed.
+
 ### 5.3 DONE-gate (recommended)
 
 After the subagent reports DONE, you may want evidence that `validate_completion` returned `pass` (or `warn` with all findings addressed) — ask for the verdict + findings JSON in the DONE report. The MCP server does not enforce this; the prompt does.

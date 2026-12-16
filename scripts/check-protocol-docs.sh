@@ -48,7 +48,7 @@ done
 # --- dispatch tier and evidence plan text --------------------------------
 # The tier rule lives in one place, and the implementer clause a controller
 # pastes into every dispatch must name each argument and stop signal the
-# server's evidence plan and tier escalation rely on.
+# server's evidence plan, tier escalation and text-matching check rely on.
 n=$(grep -hc '^### Which tier an implementer earns$' docs/protocol/*.md | awk '{s+=$1} END{print s+0}')
 if [ "$n" != "1" ]; then
   echo "::error::heading 'Which tier an implementer earns' appears $n times across docs/protocol/ (expected exactly 1)"
@@ -64,7 +64,7 @@ if [ -z "$clause" ]; then
   echo "::error file=docs/protocol/implementer.md::no fenced clause found under §4.2"
   fail=1
 fi
-for term in dispatch_tier evidence_plan ac_evidence tier_underprovisioned redispatch_tier; do
+for term in dispatch_tier evidence_plan ac_evidence tier_underprovisioned redispatch_tier agent_code human_override_required; do
   if ! grep -qF "$term" <<<"$clause"; then
     echo "::error file=docs/protocol/implementer.md::§4.2 fenced clause does not mention $term"
     fail=1

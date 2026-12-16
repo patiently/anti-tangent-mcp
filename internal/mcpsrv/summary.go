@@ -57,6 +57,9 @@ func formatEnvelopeSummary(env Envelope) string {
 	if env.RedispatchTier != "" {
 		fmt.Fprintf(&b, "  redispatch_tier: %s\n", escapeBlockValue(env.RedispatchTier))
 	}
+	if len(env.HumanOverrideRequired) > 0 {
+		fmt.Fprintf(&b, "  human_override_required: %s\n", escapeBlockValue(strings.Join(env.HumanOverrideRequired, ", ")))
+	}
 	fmt.Fprintf(&b, "  model_used:    %s\n", escapeBlockValue(env.ModelUsed))
 	fmt.Fprintf(&b, "  review_ms:     %d\n", env.ReviewMS)
 	if env.Tests != nil {

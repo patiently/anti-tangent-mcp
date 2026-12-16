@@ -44,11 +44,13 @@ func envelopeIDs(env Envelope) []string {
 // rather than before a session write. The findings are copied first: a
 // malformed-evidence rejection shares its slices with the evidence-rejection
 // cache entry, which concurrent calls read and render outside the cache lock.
-func rejectionEnvelopeResult(env Envelope) (*mcp.CallToolResult, Envelope, error) {
+// The open text_matching ids are added here, after the copy a cache may hold,
+// so a cached rejection never lists ids that have since closed.
+func (h *handlers) rejectionEnvelopeResult(env Envelope) (*mcp.CallToolResult, Envelope, error) {
 	env.Findings = append([]verdict.Finding(nil), env.Findings...)
 	env.WaivedFindings = append([]verdict.WaivedFinding(nil), env.WaivedFindings...)
 	assignEnvelopeIDs(&env)
-	return envelopeResult(env)
+	return envelopeResult(h.withHumanOverride(env))
 }
 
 // planTaskKey is the task key a validate_plan task finding is fingerprinted
