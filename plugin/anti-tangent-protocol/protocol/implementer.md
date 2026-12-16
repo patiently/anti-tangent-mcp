@@ -40,13 +40,16 @@ returned `session_id` — you'll thread it through subsequent calls.
   mitigation below and proceed.
 - Pass the brief's `dispatch_tier`. A `tier_underprovisioned` finding means
   stop and report it to the controller; do not start.
+- Pass the brief's `agent_code`. An `agent_code_undeclared` finding means the same: stop
+  before editing and report it.
 - Read the returned `evidence_plan`: what completion accepts per criterion.
   Produce that evidence.
 
 **2. During work.** Call `check_progress` when the guard asks, or when
 you suspect drift: a test that 'should' fail doesn't, or you've spent
 >5 min debugging behavior the spec leaves under-specified. Pass: the
-session_id, a one-sentence `working_on` summary, and the changed files.
+session_id, a one-sentence `working_on` summary, and the changed files. On
+an `agent_code` task also pass the change so far as `diff` or `diff_path`.
 
 **2b. CodeScene mid-task check (REQUIRED when codescene-mcp is
 configured in your host).** Call `pre_commit_code_health_safeguard` after
@@ -72,35 +75,28 @@ response carries `submission_defect_only: true`, every blocking finding is
 about what you submitted, not about your code. Attach the missing evidence
 and re-submit; no rework is implied.** A response with `escalate: true` is a
 stop-and-ask (§4.3), not DONE.
+- On an `agent_code` task send a complete diff, never `final_files` alone: only added lines are
+  checked for matching on free-form text. While `human_override_required` lists ids, the verdict
+  is `fail` and no controller ruling helps. Fix the matcher, or stop and report the ids with
+  their evidence. Only the human overrides one, by submitting
+  `allow text-matching <id>: <reason>` in the controller's conversation; never write that line
+  for them. Once your controller confirms it, report DONE when every other critical or major
+  finding is closed.
 - Pass `repo_root` (absolute) so the reviewer also checks comments outside the diff that name
   what it removes.
 - Prefer paths over inline content: omit a `final_files` entry's `content` and the server reads
   its absolute `path`, and pass `final_diff_path` instead of `final_diff`. Write the diff first:
-  `f=$(mktemp "$(git rev-parse --absolute-git-dir)/anti-tangent-change-XXXXXX") && git add -- <task paths> && git diff HEAD -- <task paths> > "$f"` —
-  a repo-local scratch path, guaranteed writable and never tracked by git — then pass `$f` as
-  `final_diff_path`. Use `--absolute-git-dir`, not `--git-dir`: the latter prints
-  a relative `.git` in a normal checkout, which fails the server's absolute-path check, and it is
-  also the form that resolves in a worktree, where `.git` is a file and `"$PWD/.git/..."` dies
-  with `Not a directory`. **`mktemp` is what keeps the name unique to your task**: a fixed name in
-  a git directory another agent also writes to (parallel tasks, a shared worktree) is clobbered by
-  whoever writes last, and `validate_completion` then reviews — and discloses — the other task's
-  evidence. Let the run of `X`s END the template; BSD/macOS `mktemp` rejects a suffix after it, and
-  the server reads the file by path, not by extension. **Scope both the `git add` and the `git diff` to
-  your task's own paths — never `git add -A` or bare `git diff HEAD`.** The whole diff goes to a
-  third-party reviewer LLM, so an unscoped stage-and-diff discloses every non-ignored change in
-  the worktree: unrelated tracked edits, scratch files, another task's half-finished work. The
-  task's `**Files:**` list is that set — use it as the pathspec. A new file must fall inside the
-  same pathspec (`git add -- <new-file-path>`, before the diff is generated) or be passed as its
-  own `final_files[].path` entry — never stage the whole worktree to catch it. If the work is
-  already committed, diff the same pathspec from the commit the task started at
-  (`git diff <task-base-commit> -- <task paths>`), since `git diff HEAD` is then empty. An empty
-  diff file is rejected with a structured error, not a silent pass, so a wrong recipe surfaces
-  immediately. Truncation checks apply to the resolved content — a file containing `// snip` or a
-  bare `...` line is rejected exactly as inline evidence would be. If your host sets
-  `ANTI_TANGENT_PLAN_ROOTS`, the scratch location must fall inside one of those roots or the
-  server refuses the path: a bare `/tmp` path will NOT satisfy a roots list scoped to your project
-  directories, and neither will the worktree answer `<main-checkout>/.git/worktrees/<name>` when
-  the roots list covers only the worktree directory.
+  `f=$(mktemp "$(git rev-parse --absolute-git-dir)/anti-tangent-change-XXXXXX") && git add -- <task paths> && git diff HEAD -- <task paths> > "$f"`,
+  then pass `$f` as `final_diff_path`. Keep `--absolute-git-dir`, `mktemp` and the `X`s at the
+  end of the template as written. **Scope both the `git add` and the `git diff` to your task's
+  own paths — never `git add -A` or bare `git diff HEAD`**: the whole diff goes to a third-party
+  reviewer LLM. The task's `**Files:**` list is that set; a new file must fall inside it (`git add`
+  it before the diff) or go in as its own `final_files[].path` entry. If the work is already
+  committed, diff the same paths from the commit the task started at
+  (`git diff <task-base-commit> -- <task paths>`). An empty diff, or one holding `// snip` or a
+  bare `...` line, is rejected. If your host sets `ANTI_TANGENT_PLAN_ROOTS`, the file must be
+  inside one of those roots. Reasons:
+  https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/completion-diff.md
 
 **3b. CodeScene pre-DONE check (REQUIRED when codescene-mcp is
 configured in your host).** Call `analyze_change_set` for the full
@@ -139,6 +135,7 @@ this block if there is no KB attached.)
 - harness_shape_attestation: <optional structured input; see §3.8>
 - phase:                <optional; "pre" (default) or "post" for post-hoc/session-recovery>
 - dispatch_tier:        <from the brief: cheap, standard or frontier>
+- agent_code:           <from the brief: true or false>
 ```
 
 If a `severity: major` pre-task finding is accepted rather than fixed, include a one-sentence mitigation in DONE.

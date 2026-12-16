@@ -83,6 +83,27 @@ tier (for `tier_underprovisioned`, the tier its suggestion names). The fresh
 brief quotes the finding that caused the redispatch: the new session starts
 without the old one's findings and rulings.
 
+### Agent code and human overrides
+
+Needs anti-tangent-mcp 0.34.0 or later: an older server rejects the `agent_code` argument.
+
+Put `agent_code: true` in the brief when the task's code builds model input, or acts on what a
+person or a model wrote, and `agent_code: false` when it does neither. If the implementer stops on
+`agent_code_undeclared`, dispatch the task again with the flag.
+
+On such a task, added code that matches on free-form text draws a critical `text_matching` finding,
+and the summary block lists its id on a `human_override_required:` line. Those ids go to the human,
+never to a ruling: the server ignores a ruling on one. Either send the implementer back to fix the
+matcher, or show the human each id with its evidence and ask them to submit this line as a message
+in your conversation:
+
+`allow text-matching <id>: <reason>`
+
+Never write or suggest the reason yourself. The server cannot see an override, so it keeps listing
+the id with verdict `fail`. Accept the work when every remaining critical or major finding is a
+`text_matching` one the human overrode. With `anti-tangent-guard` installed, `git push` and
+`gh pr create` are refused while an open id has no override.
+
 ### 5.3 DONE-gate (recommended)
 
 After the subagent reports DONE, you may want evidence that `validate_completion` returned `pass` (or `warn` with all findings addressed) — ask for the verdict + findings JSON in the DONE report. The MCP server does not enforce this; the prompt does.
