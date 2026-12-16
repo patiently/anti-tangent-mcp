@@ -90,17 +90,17 @@ without the old one's findings and rulings.
 
 A spec-driven run (core §1) is one task unless you split it. After reading the spec and the
 code, split when both hold: the work has parts that can be built and checked separately
-(disjoint files, or a layer another depends on), and it pays: 6 or more acceptance
+(disjoint files, or a layer another needs), and it pays: 6 or more acceptance
 criteria, or one part earns a lower tier than the rest. A spec's optional
 `## Implementation outline` (authoring.md §3.12) is a proposal you may change. Tell the
-human the decision and why, in one line.
+human the decision and why in one line.
 
 **Plan file.** Write `<the spec's date and topic>-plan.md` beside the spec. It opens with the
 criterion → task mapping: every spec criterion is owned by exactly one task, and a task may add
 its own. Then the comment-policy pointer line (authoring.md §3.9), then one `### Task N:` block
 per part (§3.1 shape) with `**Depends on:**` and `**Tier:**` (authoring.md §3.12). Call
 `validate_plan` with `plan_path`, `spec_path` (the spec's absolute path) and `repo_root` until it
-passes (§5.1); it flags a criterion no task owns. Commit the plan.
+passes (§5.1); it flags a criterion no task owns. Commit it.
 
 **Waves.** A wave is every task whose dependencies are done. Dispatch a wave as parallel
 subagent calls in one message (in Claude Code, several `Agent` calls). Each prompt carries the
@@ -108,7 +108,7 @@ subagent calls in one message (in Claude Code, several `Agent` calls). Each prom
 share the worktree, branch and index, so each commits by pathspec:
 `git add -- <its Files> && git commit -m "…" -- <its Files>`; a bare commit takes another task's staged files. Run the full suite after each wave, before the next.
 
-**Task list.** Mirror the run in the host's task list (Claude Code: `TaskCreate` and
+**Task list.** Mirror the run in the host's task list (Claude Code: `TaskCreate`,
 `TaskUpdate`). One entry per plan task, with `addBlockedBy` from `Depends on:`; a gate "Full test
 suite and integration check", blocked by every task; a gate "Review and open the pull request"
 (in the sandbox, `/review-now finishup`), blocked by the first gate. An unsplit spec gets the same list with one task. A task is `in_progress` from dispatch until you accept its envelope. Set its
@@ -120,17 +120,17 @@ suite and integration check", blocked by every task; a gate "Review and open the
 
 **When a wave goes wrong:**
 
-- `parallel_file_overlap`: add a dependency between the two tasks, or merge them.
-- An implementer needs a file outside its Files: it stops and reports. Extend its Files if no
-  parallel task holds that file; otherwise wait, or redispatch after the other task.
+- `parallel_file_overlap`: you add a dependency between the two tasks, or merge them.
+- An implementer needs a file outside its Files: it stops and reports. You extend its Files if no
+  parallel task holds that file; otherwise you wait, or redispatch after the other task.
 - A test or build fails in files the implementer does not own: another task may be mid-edit. The
   implementer runs its tests in a throwaway worktree of `HEAD` with only its own changes,
-  submits that output as evidence and reports the failure.
-- A commit fails on git's index lock: retry it.
-- `redispatch_tier` on one task: redispatch that task alone, one tier up. Its dependents stay
+  submits that as evidence and reports the failure.
+- A commit fails on git's index lock: the implementer retries it.
+- `redispatch_tier` on one task: you redispatch that task alone, one tier up. Its dependents stay
   blocked; the rest of the wave continues.
-- The suite fails after a wave: attribute it by the failing task's files and redispatch that task
-  with the failure, same tier. If you cannot attribute it, stop and ask the human.
+- The suite fails after a wave: you attribute it by the failing task's files and redispatch that
+  task with the failure, same tier. If you cannot, stop and ask the human.
 
 ### 5.3 DONE-gate (recommended)
 
