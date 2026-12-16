@@ -214,7 +214,7 @@ func TestTextMatching_RejectionsListTheOpenIDs(t *testing.T) {
 	big := strings.Repeat("x", h.deps.Cfg.MaxPayloadBytes+1)
 	bigFile := filepath.Join(t.TempDir(), "big.diff")
 	require.NoError(t, os.WriteFile(bigFile, []byte(big), 0o600))
-	malformed := ValidateCompletionArgs{SessionID: sid, Summary: "s", FinalFiles: []CompletionFileArg{{Path: "a.go", Content: strPtr("package a\n// ... (truncated)\n")}}}
+	malformed := ValidateCompletionArgs{SessionID: sid, Summary: "s", FinalFiles: []CompletionFileArg{{Path: "a.go", Content: strPtr("package a\n" + evidenceTruncationPatterns[0] + "\n")}}}
 
 	// Stored in the rejection cache while nothing is open.
 	before := completeWith(t, h, rv, malformed, passResp("m"))
