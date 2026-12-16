@@ -54,6 +54,11 @@ if [ "$n" != "1" ]; then
   echo "::error::heading 'Which tier an implementer earns' appears $n times across docs/protocol/ (expected exactly 1)"
   fail=1
 fi
+n=$(grep -hc '^### Splitting a spec$' docs/protocol/*.md | awk '{s+=$1} END{print s+0}')
+if [ "$n" != "1" ]; then
+  echo "::error::heading 'Splitting a spec' appears $n times across docs/protocol/ (expected exactly 1)"
+  fail=1
+fi
 clause=$(awk '/^### 4\.2 /{in42=1; next} in42 && /^```markdown$/ && !open{open=1; next} open && /^```$/{exit} open{print}' docs/protocol/implementer.md)
 if [ -z "$clause" ]; then
   echo "::error file=docs/protocol/implementer.md::no fenced clause found under §4.2"

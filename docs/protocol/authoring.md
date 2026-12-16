@@ -227,28 +227,41 @@ model, so the facts and tool rungs are ruled out. `pinned_by`: `evals/suite.yaml
 At completion, send the scoreboard as `test_evidence_path` and the counts as `rate_digest`; a
 kept change also sends its diff.
 
+### 3.12 Dependencies, tiers and the implementation outline
+
+Needs anti-tangent-mcp 0.35.0 or later. Two optional header lines let a controller run a plan's
+tasks in parallel, in waves (controller.md "Splitting a spec"). Both are read like `**Kind:**`:
+case-insensitive label, optional list bullet, first match outside fenced code.
+
+```markdown
+**Depends on:** Task 1, Task 3
+**Tier:** standard — follows the pattern in `hooks/check_task_stop_test.py`
+```
+
+- **`**Depends on:**`** is `none` or a comma-separated list of `Task N` or a bare `N`. Absent or
+  empty means no dependencies. A task may depend on one placed later in the file.
+- **`**Tier:**`** is `cheap`, `standard` or `frontier`, then a reason when below frontier
+  (controller.md, "Which tier an implementer earns"). Absent or empty means frontier.
+
+`validate_plan` raises four deterministic, major plan-level findings, with no reviewer call, for
+these headers: `depends_on_unknown` (an item that is not `Task N` or `N`, names the task itself,
+names no task, or names a number several headings carry), `depends_on_cycle`,
+`parallel_file_overlap` (two tasks with no dependency between them list the same path) and
+`tier_invalid`. The overlap check runs only on a plan in which some task has either header.
+
+**`**Files:**` lists only what the task writes**, whatever a bullet's label: every listed path
+counts as an overlap with another task's. Name files a task only reads in `Context:`.
+
+A spec may carry an optional `## Implementation outline` just before its Goal / Acceptance
+criteria. It lists the parts, their order, and the acceptance criteria each part owns. It is a
+proposal: the controller may change it after reading the code.
+
 ### Write-time comment guard (if `anti-tangent-guard` is installed)
 
-The comment policy (`implementer.md` §4.4) can be enforced, not just stated. If the
-`anti-tangent-guard` plugin is installed, its `PreToolUse` hook on `Edit`/`Write` refuses — `exit
-2`, before the write ever lands — a write that adds a comment matching one of a small set of
-mechanical tells: an issue, pull-request or task reference, or a version reference narrating when
-something changed. A tracker key (`ABC-1234:`) is matched only where the project sets
-`ANTI_TANGENT_TICKET_PATTERN` to its own key shape; there is deliberately no default, so an
-unconfigured project gets no tracker tell at all. Both hooks honour it: the pattern is compiled
-once and the close-time scan reads the same tell set this write-time one does. Prose narration ("previously", "no longer", "this replaced") cannot be matched
-without false positives, so that half of the policy is reviewer-led instead — `post.tmpl` catches
-it at completion time — and a clean write-time pass is not proof the whole of §4.4 was followed. A
-refused `Edit`/`Write` is not a bug in your call; it is the policy holding. Rewrite the flagged
-comment and retry the same edit.
-
-The hook fires per tool call regardless of which session issued it, so it reaches a dispatched
-subagent's own `Edit`/`Write` calls the same as the controller's. It does not see a `Bash`-written
-file (a heredoc, `sed -i`) at all, so writing the same comment through `Bash` bypasses this layer
-entirely — a comment that reaches disk that way is caught, if at all, only by `post.tmpl`'s
-reviewer rule or the completion guard's close-time scan. See the guard plugin's README for the
-full limitations list.
-
-Kill switch: `ANTI_TANGENT_COMMENT_GUARD=0`. This is a Claude Code plugin hook, not the MCP
-server — the server itself stays advisory and never blocks (root `CLAUDE.md`, "What This Repo Is
-Not").
+The comment policy (`implementer.md` §4.4) can be enforced at write time: the guard's
+`PreToolUse` hook on `Edit`/`Write` refuses a write whose added comment matches a mechanical tell.
+A refusal is the policy holding, not a bug in your call: rewrite the comment and retry. Prose
+narration is not matchable, so the reviewer at completion covers it, and a clean pass does not
+prove §4.4 was followed. The hook does not see `Bash` writes. It is a plugin hook; the server
+stays advisory. Tells, the ticket pattern, limits and the kill switch:
+[guard README](https://github.com/patiently/anti-tangent-mcp/blob/main/plugin/anti-tangent-guard/README.md#write-time-comment-guard-pretooluse-hook).

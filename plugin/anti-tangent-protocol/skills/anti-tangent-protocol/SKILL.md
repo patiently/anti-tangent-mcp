@@ -15,7 +15,8 @@ Any of:
 - The current task has acceptance criteria: an implementation plan's **Goal / Acceptance
   criteria / (Non-goals) / (Context)** block, a spec's Goal / Acceptance criteria section, or
   a goal stated in the conversation. With a spec and no plan, the loop is
-  `validate_task_spec` → `check_progress` → `validate_completion` with no `plan_run_id`.
+  `validate_task_spec` → `check_progress` → `validate_completion` with no `plan_run_id`; a
+  controller may split a spec into a plan run (controller.md, "Splitting a spec").
 - A multi-task plan run has just finished and you are reporting on it.
 - You are drafting or revising task blocks for an implementation plan (plan authoring).
 
@@ -38,7 +39,7 @@ Then read the part matching what you are about to do:
 - **Implementer** (you will write the code for this task): `../../protocol/implementer.md`
 - **Controller** (you dispatch subagents, or you are running a plan end to end):
   `../../protocol/controller.md`. For the end-to-end cycle (brainstorm or investigate → brief →
-  one implementer → review → outcome), also read `../../protocol/cycle.md`.
+  one implementer, or tasks in waves for a split spec → review → outcome), also read `../../protocol/cycle.md`.
 - **Controller finishing a plan run** (the last task is done and the final review has
   returned): also `../../protocol/outcome.md`
 - **Plan author** (you are drafting or revising task blocks): `../../protocol/authoring.md`
@@ -57,7 +58,7 @@ no prime/extract calls.
 - **Controller:** paste the §4.2 clause into each implementer's prompt. On a plan run, also
   run the §5.1 `validate_plan` handoff gate before dispatch, capture the returned
   `plan_run_id`, and when the last task has reported DONE call `plan_run_report` with it and
-  surface the table to the user. A spec-driven run has no plan gate and no `plan_run_id`.
+  surface the table to the user. An unsplit spec-driven run has no plan gate and no `plan_run_id`; a split one is a plan run, with tasks dispatched in waves, one implementer each.
 - **Plan author:** follow §3's task-block format so `validate_task_spec` inputs map cleanly.
   Plan authors do not call any of the lifecycle tools themselves — those run once the plan is
   handed off for implementation.

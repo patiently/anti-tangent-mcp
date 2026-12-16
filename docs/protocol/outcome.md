@@ -53,14 +53,16 @@ model routing it differs per task, and the server cannot see it. A `final_review
 tasks you left out in `missing_implementer_models`; call again with the full list, because a task without a
 model is scored in an `unknown` cohort. A dated id and its undated form count as one model.
 
-**PR body line.** When you open the pull request, add one line per plan run to its body:
+**PR body line.** When you open the pull request, add one line per plan run to its body. A split spec (controller.md "Splitting a spec") is a plan run: its body carries this line and no `anti-tangent-session:` lines:
 
 ```text
 anti-tangent-plan-run: <plan_run_id>
 ```
 
 A later human PR review (`review-now`) reads that line to file its own outcome with
-`source: "review_now"`. A second call for the same run and source replaces the first.
+`source: "review_now"`. A second call for the same run and source replaces the first. Until your
+review tooling reads the plan-run line for a split run, you record that run's outcome yourself,
+by `plan_run_id`, with one `implementer_models` entry per task.
 
 **What comes back.** `escapes` lists the tasks anti-tangent passed that the review found a
 critical or major problem in. Surface them with the final review; they are the cases the
