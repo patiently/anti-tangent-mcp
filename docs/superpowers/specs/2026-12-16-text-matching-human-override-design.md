@@ -153,7 +153,8 @@ to happen in the `anti-tangent-guard` plugin.
      non-empty reason. Its timestamp must be later than the first review result that listed the id.
      It covers that id's base form (no `-n` suffix) and every suffix of it.
    - **Order.** "Later" and "first" compare record `timestamp`s; line order means nothing across files.
-     A tie, or a call or result without a usable timestamp, closes nothing.
+     One call is later than another only when it was made after the other's result came back. An
+     unknown time never closes an id, replaces a session or makes an override count.
    - **Decision.** When every open id has an override, the command is allowed, with one trace line
      per override used: the id and the reason, with control characters and the field separator
      removed and the reason cut to 200 characters. Otherwise it exits 2 and refuses, listing each id
