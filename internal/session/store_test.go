@@ -263,9 +263,19 @@ func TestStore_TextMatchesOpenSet(t *testing.T) {
 	assert.True(t, agentCode)
 	assert.Equal(t, []string{}, open)
 
-	assert.Equal(t, []string{"f_b"}, s.UpdateTextMatches(sess.ID, []string{"f_b"}, false))
-	assert.Equal(t, []string{"f_a", "f_b"}, s.UpdateTextMatches(sess.ID, []string{"f_a"}, false), "adding keeps what is open")
-	assert.Equal(t, []string{"f_c"}, s.UpdateTextMatches(sess.ID, []string{"f_c"}, true), "replacing closes the rest")
+	for _, step := range []struct {
+		raised  string
+		replace bool
+		want    []string
+	}{
+		{"f_b", false, []string{"f_b"}},
+		{"f_a", false, []string{"f_a", "f_b"}}, // adding keeps what is open
+		{"f_c", true, []string{"f_c"}},         // replacing closes the rest
+	} {
+		s.UpdateTextMatches(sess.ID, []string{step.raised}, step.replace)
+		open, _, _ = s.TextMatches(sess.ID)
+		assert.Equal(t, step.want, open)
+	}
 
 	st, ok := s.ReviewState(sess.ID)
 	require.True(t, ok)

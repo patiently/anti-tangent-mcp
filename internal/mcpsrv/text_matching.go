@@ -41,6 +41,8 @@ func raisesUndeclaredAgentCode(fs []verdict.Finding) bool {
 // settleTextMatches removes the text_matching findings of a review whose prompt
 // did not carry the text-matching section, since the reviewer had no rule to
 // judge against, and makes the rest critical whatever severity they came with.
+// A well-formed criterion loses the spaces around its parts, which the id would
+// otherwise count as a different matcher.
 func settleTextMatches(fs []verdict.Finding, rendered bool) []verdict.Finding {
 	out := make([]verdict.Finding, 0, len(fs))
 	for _, f := range fs {
@@ -49,6 +51,13 @@ func settleTextMatches(fs []verdict.Finding, rendered bool) []verdict.Finding {
 				continue
 			}
 			f.Severity = verdict.SeverityCritical
+			if namesTextMatch(f.Criterion) {
+				parts := strings.SplitN(f.Criterion, ":", 3)
+				for i, part := range parts {
+					parts[i] = strings.TrimSpace(part)
+				}
+				f.Criterion = strings.Join(parts, ":")
+			}
 		}
 		out = append(out, f)
 	}
@@ -90,7 +99,8 @@ func malformedTextMatchNote(fs []verdict.Finding) (verdict.Finding, bool) {
 	}
 	return ignoredArgumentAdvisory(criterionMalformed,
 		"The reviewer raised these text_matching findings without the criterion form text_matching:<path>:<symbol>: "+strings.Join(ids, ", ")+".",
-		"Nothing to fix in the submission. A later review may give the same matcher another id, which then needs its own override."), true
+		"Nothing to fix in the submission. A later review may give the same matcher another id, which then needs its own override, "+
+			"and findings without that form can share one id, so one override can cover more than one matcher."), true
 }
 
 // textMatchRulingAdvisory reports controller rulings that named a
@@ -133,27 +143,28 @@ func (h *handlers) withHumanOverride(env Envelope) Envelope {
 
 // resolveProgressDiff returns the diff of a check_progress call, read from
 // diff_path when the call sent one. rejection is set when the file is over the
-// payload cap or empty; any other failure to read it is an argument error.
-func (h *handlers) resolveProgressDiff(args CheckProgressArgs) (diff string, rejection *Envelope, err error) {
+// payload cap or empty, and size is then the file's size in bytes; any other
+// failure to read it is an argument error.
+func (h *handlers) resolveProgressDiff(args CheckProgressArgs) (diff string, rejection *Envelope, size int, err error) {
 	if args.DiffPath == "" {
-		return args.Diff, nil, nil
+		return args.Diff, nil, 0, nil
 	}
 	maxBytes := h.deps.Cfg.MaxPayloadBytes
 	content, src, err := resolveFileInput(args.DiffPath, h.deps.Cfg.PlanRoots, h.deps.Cfg.SecretGate, maxBytes)
 	if errors.Is(err, errTooLarge) {
 		env := tooLargeEnvelope("check_progress", args.SessionID, h.deps.Cfg.MidModel, src.Bytes, maxBytes, progressShrinkAdvice)
-		return "", &env, nil
+		return "", &env, src.Bytes, nil
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("diff_path: %w", err)
+		return "", nil, 0, fmt.Errorf("diff_path: %w", err)
 	}
 	if content == "" {
 		env := malformedEvidenceEnvelope("check_progress", args.SessionID, "diff_path resolved to 0 bytes: "+args.DiffPath, "", h.deps.Cfg.MidModel.String())
 		env.Findings[0].Suggestion = "Regenerate the diff file, or leave diff_path out when there is nothing to show yet."
 		env.NextAction = "Re-send with a diff_path that is not empty, or without one."
-		return "", &env, nil
+		return "", &env, 0, nil
 	}
-	return content, nil, nil
+	return content, nil, 0, nil
 }
 
 // progressShrinkAdvice is what an oversized check_progress call is told.

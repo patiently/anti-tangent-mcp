@@ -164,15 +164,15 @@ func (s *Store) TextMatches(id string) (open []string, agentCode, ok bool) {
 	return openTextMatches(sess), sess.AgentCode, true
 }
 
-// UpdateTextMatches records the text_matching base ids one review raised and
-// returns the resulting open ids, sorted. replace closes every id the review
-// did not raise; pass it only for a complete review of a completion diff.
-func (s *Store) UpdateTextMatches(id string, raised []string, replace bool) []string {
+// UpdateTextMatches records the text_matching base ids one review raised.
+// replace closes every id the review did not raise; pass it only for a complete
+// review of a completion diff.
+func (s *Store) UpdateTextMatches(id string, raised []string, replace bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[id]
 	if !ok {
-		return nil
+		return
 	}
 	if sess.TextMatches == nil {
 		sess.TextMatches = map[string]bool{}
@@ -184,7 +184,6 @@ func (s *Store) UpdateTextMatches(id string, raised []string, replace bool) []st
 		sess.TextMatches[base] = true
 	}
 	sess.LastAccessed = time.Now()
-	return openTextMatches(sess)
 }
 
 func openTextMatches(sess *Session) []string {

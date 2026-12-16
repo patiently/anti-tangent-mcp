@@ -355,6 +355,14 @@ func TestTextMatching_MalformedCriterion(t *testing.T) {
 	}
 }
 
+func TestTextMatching_SpacingInTheCriterionKeepsTheID(t *testing.T) {
+	h, rv := newRulingsHandlers(t)
+	sid := startAgentTask(t, h, rv)
+	spaced := reviewerFindingsResp(textMatchObj("text_matching: bot/reply.py : is_opt_out ", ""))
+	requireOpen(t, progressWith(t, h, rv, CheckProgressArgs{SessionID: sid, Diff: optOutDiff}, spaced), textMatchID(optOutCriterion))
+	requireOpen(t, completeWith(t, h, rv, diffArgs(sid), spaced), textMatchID(optOutCriterion))
+}
+
 func TestTextMatching_RulingsDoNotApply(t *testing.T) {
 	h, rv := newRulingsHandlers(t)
 	sid := startAgentTask(t, h, rv)
@@ -480,6 +488,42 @@ func TestCheckProgress_DiffInputs(t *testing.T) {
 	env := progressWith(t, h, rv, CheckProgressArgs{SessionID: sid, Diff: half, ChangedFiles: []FileArg{{Path: "a", Content: half}}}, passResp("m"))
 	assert.Equal(t, verdict.CategoryTooLarge, env.Findings[0].Category)
 	assert.Equal(t, calls, rv.Calls)
+}
+
+// A call rejected before the reviewer, and before any session exists in one
+// case, still records what the caller sent.
+func TestStats_RejectedCallsRecordTheirInput(t *testing.T) {
+	dir := t.TempDir()
+	rec, err := stats.New(stats.Options{Dir: dir, SummaryInterval: 24 * time.Hour, SummaryThreshold: 100000, RetentionDays: 30, Logger: slog.Default()})
+	require.NoError(t, err)
+	rv := &fakeReviewer{name: "anthropic"}
+	d := newDeps(t, rv)
+	d.Stats = rec
+	h := &handlers{deps: d}
+	sid := startAgentTask(t, h, rv)
+
+	size := d.Cfg.MaxPayloadBytes + 7
+	big := filepath.Join(t.TempDir(), "big.diff")
+	require.NoError(t, os.WriteFile(big, []byte(strings.Repeat("x", size)), 0o600))
+	progressWith(t, h, rv, CheckProgressArgs{SessionID: sid, DiffPath: big}, passResp("m"))
+
+	h.deps.Cfg.ContextMaxFileBytes = 1
+	agentCode := true
+	_, env, err := h.ValidateTaskSpec(context.Background(), nil, ValidateTaskSpecArgs{
+		TaskTitle: "T", Goal: "G", AgentCode: &agentCode, ContextPaths: []string{big},
+	})
+	require.NoError(t, err)
+	require.Empty(t, env.SessionID)
+
+	raw, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	require.Len(t, lines, 3)
+	var progress, spec stats.Event
+	require.NoError(t, json.Unmarshal([]byte(lines[1]), &progress))
+	require.NoError(t, json.Unmarshal([]byte(lines[2]), &spec))
+	assert.Equal(t, size, progress.PayloadBytes)
+	assert.True(t, spec.AgentCode)
 }
 
 func TestStats_AgentCode(t *testing.T) {

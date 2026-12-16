@@ -104,6 +104,11 @@ the id with verdict `fail`. Accept the work when every remaining critical or maj
 `text_matching` one the human overrode. With `anti-tangent-guard` installed, `git push` and
 `gh pr create` are refused while an open id has no override.
 
+A fixed matcher closes its id only in the session that raised it, or when a later session opens
+under the identical `task_title`. So send the fix to the same implementer, or dispatch the task
+again under that exact title with `agent_code: true`. A fix task with another title leaves the id
+open, and the push refused.
+
 ### 5.3 DONE-gate (recommended)
 
 After the subagent reports DONE, you may want evidence that `validate_completion` returned `pass` (or `warn` with all findings addressed) — ask for the verdict + findings JSON in the DONE report. The MCP server does not enforce this; the prompt does.

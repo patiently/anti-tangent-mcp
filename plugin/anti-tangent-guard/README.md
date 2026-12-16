@@ -85,7 +85,13 @@ gate becomes visible from the controller's own transcript). It blocks
    tool result arrives JSON-marshalled, with the summary block's newlines
    surviving only as escapes inside one JSON string, so the hook parses that
    JSON directly for `verdict` rather than pattern-matching the escaped
-   text.
+   text. One `fail` is let through: when the only critical or major findings
+   are `text_matching` ones and the human overrode every open id. The server
+   cannot see an override, so that verdict never turns to `pass`. The hook
+   reads the review and the overrides from the main and subagent transcripts
+   with the ship gate's own code (see "Ship gate" below), and traces one
+   `override | <id> <reason>` line per id. When the review is not in those
+   transcripts, the `fail` stands.
 3. **The evidence that call submitted adds comment lines carrying change
    history.** A scan of added lines — from the submitted diff, or from git
    for a completion that submits `final_files` — detects comments matching a
@@ -519,7 +525,17 @@ never sees it and keeps listing the id.
   has no `toolUseResult` holding the full text.
 - A `validate_completion` whose diff leaves the matcher's file out closes the finding.
 - When a task is dispatched again, the old session's findings stop counting as soon as the new
-  session exists, so nothing blocks until the new one is reviewed.
+  session exists, so nothing blocks until the new one is reviewed. If the new session was opened
+  without `agent_code: true`, it is never checked for text matching, so the old finding stays
+  cleared for good.
+- A fix made in a session with another `task_title` closes nothing: the finding closes in the
+  session that raised it, or when the task is dispatched again under the identical title.
+- An open id refuses every `git push` and `gh pr create` in the conversation, whatever repository
+  or branch it targets.
+- An id names a file and a function, not one matcher. An override therefore also covers a matcher
+  added to the same function later. Findings whose criterion names no file and function (the
+  server adds a `criterion_malformed` note) can share one id, so one override can cover
+  unrelated matchers.
 - An accepted suggestion counts as yours, though a model may have written the reason. Read it
   before accepting.
 - It depends on the fields Claude Code records for a human turn. If a version records them
@@ -1022,7 +1038,8 @@ line emitted before the payload was read — the kill-switch skip, the
 missing-`jq`/`python3` skip — where the hook genuinely does not know it yet),
 the task id for `check-task-complete` (or `?` if the hook exited before
 reaching one), and the decision plus its reason (e.g. `skip | no-jq`,
-`pass | called=true block=false`, `block | verdict-fail`). The close-time
+`pass | called=true block=false`, `block | verdict-fail`). A failed verdict the human's overrides cover traces
+`override | <id> <reason>` first. The close-time
 hook's fourth block condition traces `block | no-session`.
 
 `check-task-start` carries the literal tag `task-start` in that same column,
@@ -1052,9 +1069,11 @@ was not made), `skip | no-python3`, `skip | no-body`, and
 switch off, and for a main-session `Stop` under `subagents`, it writes nothing.
 
 `check-ship` carries the tag `ship` and the same `s=<session>.<agent>` session column. Its
-events: `block | <ids>` (refused, with the ids that have no override),
+events: `start` (a gated command is being checked; with no line after it, the check was
+killed, usually by the hook's timeout, and the command went ahead), `block | <ids>` (refused, with the ids that have no override),
 `override | <id> <reason>` (allowed; one line per overridden id, the reason cut to 200
-characters), `pass | none-open`, `skip | unreadable-transcript`, `skip-file | <name>` (one
+characters), `pass | none-open`, `skip | unreadable-transcript`,
+`skip | bad-payload` (the hook input was not a JSON object), `skip-file | <name>` (one
 subagent transcript was skipped), `skip | no-python3`, `skip | no-body`, and
 `error | python-exit=N`. A command that is neither gated subcommand writes nothing.
 
@@ -1147,7 +1166,7 @@ bash evals/run.sh
 
 Runs the hooks' own unit tests (`hooks/*_test.py`) first, then the full eval
 suite (242 cases) against the other five hook scripts (`check-ship` is covered by its unit
-tests, which run the real wrapper), and exits non-zero on either — the
+tests, which run the real wrapper and also the close of a task whose findings were overridden), and exits non-zero on either — the
 cases cover check-task-complete's four block conditions (the third being its
 own close-time comment-hygiene scan, the fourth being the no-session rule),
 check-comment-write's write-time comment-hygiene guard — both the pattern

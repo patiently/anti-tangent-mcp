@@ -54,21 +54,26 @@ command -v python3 >/dev/null 2>&1 || { trace "skip" "no-python3"; exit 0; }
 [[ -r "$PLUGIN_ROOT/hooks/check_ship.py" ]] || { trace "skip" "no-body"; exit 0; }
 
 # The body prints one "<event><TAB><detail>" line per trace line on stdout and
-# the message for the model on stderr, which passes through untouched.
-ATG_LINES=$(printf '%s' "$ATG_INPUT" | ATG_TRACE_LOG="$TRACE_LOG" python3 -I -B "$PLUGIN_ROOT/hooks/check_ship.py")
-status=$?
-blocked=""
-while IFS=$'\t' read -r ev detail; do
-    [[ -n "$ev" ]] || continue
-    [[ "$ev" == "block" ]] && blocked=1
-    trace "$ev" "$detail"
-done <<< "$ATG_LINES"
-case "$status" in
+# the message for the model on stderr, which passes through untouched. Each
+# line is written as it arrives, so a check the hook's timeout kills still
+# leaves its "start" line. The loop is a subshell, so it reports whether it saw
+# a block line as its exit status: 0 when it did.
+printf '%s' "$ATG_INPUT" | ATG_TRACE_LOG="$TRACE_LOG" python3 -I -B "$PLUGIN_ROOT/hooks/check_ship.py" | {
+    unblocked=1
+    while IFS=$'\t' read -r ev detail; do
+        [[ -n "$ev" ]] || continue
+        [[ "$ev" == "block" ]] && unblocked=0
+        trace "$ev" "$detail"
+    done
+    exit "$unblocked"
+}
+statuses=("${PIPESTATUS[@]}")
+case "${statuses[1]}" in
     0|3) exit 0 ;;
     2)
         # The interpreter itself exits 2 when it cannot start the body. Only
         # the body's own exit 2 comes with a block line, and only that blocks.
-        [[ -n "$blocked" ]] && exit 2
+        [[ "${statuses[2]}" == "0" ]] && exit 2
         trace "error" "python-exit=2"; exit 0 ;;
-    *) trace "error" "python-exit=$status"; exit 0 ;;
+    *) trace "error" "python-exit=${statuses[1]}"; exit 0 ;;
 esac

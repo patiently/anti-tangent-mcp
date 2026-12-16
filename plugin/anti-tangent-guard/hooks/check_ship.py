@@ -15,6 +15,11 @@ its subagents' say which ids are open, and a message the human submitted in the
 main session's says which are overridden. Inside a subagent, transcript_path is
 already the parent's.
 
+check-task-complete asks the same question about one session with
+`check_ship.py <main transcript> <session_id>`: exit 0 when human overrides
+cover everything that session's last validate_completion blocks on, with one
+"override" line each, and 1 when they do not.
+
 Records are ordered by their timestamp and never by line: a subagent's file and
 the main one grow at the same time.
 """
@@ -34,7 +39,8 @@ from check_task_start import as_list, text_of  # noqa: E402
 
 TOOL_PREFIX = "mcp__anti-tangent__"
 SPEC_TOOL = TOOL_PREFIX + "validate_task_spec"
-REVIEW_TOOLS = (TOOL_PREFIX + "check_progress", TOOL_PREFIX + "validate_completion")
+COMPLETION_TOOL = TOOL_PREFIX + "validate_completion"
+REVIEW_TOOLS = (TOOL_PREFIX + "check_progress", COMPLETION_TOOL)
 OPEN_KEY = "human_override_required"
 PERSISTED = "<persisted-output>"
 OVERRIDE_PHRASE = "allow text-matching"
@@ -65,8 +71,10 @@ wrote. This command is refused until each finding below is closed or overridden.
 {items}
 Either fix the matcher (act on a structured value the model returns instead of
 its words) and call mcp__anti-tangent__validate_completion with the complete
-diff, which closes the finding, or stop, show the human the findings above, and
-ask for an override. The human overrides one by submitting its "allow
+diff in the session that raised the finding, which closes it, or stop, show the
+human the findings above, and ask for an override. A fix made in another task's
+session closes nothing: to fix it in a new session, dispatch the task again
+under the identical task_title with agent_code: true. The human overrides one by submitting its "allow
 text-matching" line, with a reason, as a message in the main session. The line
 counts only when the human submits it: writing it yourself changes nothing, and
 neither does a controller ruling.
@@ -74,7 +82,7 @@ neither does a controller ruling.
 Whether this gate is on is the user's setting. Do not change it. (Trace: {trace})
 """
 
-Review = collections.namedtuple("Review", "at session ids findings")
+Review = collections.namedtuple("Review", "at tool session ids findings")
 Spec = collections.namedtuple("Spec", "at session title")
 Override = collections.namedtuple("Override", "at id reason")
 
@@ -105,7 +113,8 @@ def split_parts(command):
 
 
 def subcommands(words, value_options):
-    """Return the words that are neither an option nor the value of one."""
+    """Return the words that are neither an option nor the value of one, each
+    without a redirection written against it (`push>log`)."""
     out = []
     skip = False
     for word in words:
@@ -114,7 +123,7 @@ def subcommands(words, value_options):
         elif word in value_options:
             skip = True
         elif not word.startswith("-"):
-            out.append(word)
+            out.append(re.split("[<>]", word, maxsplit=1)[0])
     return out
 
 
@@ -263,7 +272,7 @@ class Transcripts:
                 self.specs.append(Spec(at, session, title.strip()))
         elif call["name"] in REVIEW_TOOLS and isinstance(envelope.get(OPEN_KEY), list):
             ids = {base_id(value) for value in envelope[OPEN_KEY]} - {""}
-            self.reviews.append(Review(at or EARLIEST, session, ids, as_list(envelope.get("findings"))))
+            self.reviews.append(Review(at or EARLIEST, call["name"], session, ids, as_list(envelope.get("findings"))))
 
     def superseded(self, session):
         """Report whether a later task of the same title replaced session."""
@@ -290,6 +299,19 @@ class Transcripts:
         valid = [o for o in self.overrides if o.id == finding and o.at > first]
         return max(valid, key=lambda o: o.at) if valid else None
 
+    def completion_overrides(self, session):
+        """Return the override of each id open in session when overrides cover
+        everything its last validate_completion blocks on, and {} when another
+        critical or major finding, or an id without an override, remains."""
+        own = sorted((review for review in self.reviews if review.session == session), key=lambda r: r.at)
+        completions = [review for review in own if review.tool == COMPLETION_TOOL]
+        if not completions or any(
+                isinstance(item, dict) and item.get("severity") in ("critical", "major")
+                and item.get("category") != "text_matching" for item in completions[-1].findings):
+            return {}
+        overrides = {finding: self.override_for(finding) for finding in sorted(own[-1].ids)}
+        return overrides if all(overrides.values()) else {}
+
     def evidence_for(self, finding):
         found, at = "", EARLIEST
         for review in self.reviews:
@@ -307,7 +329,35 @@ def subagent_files(main_path):
 
 
 def trace(event, detail):
-    print(event + "\t" + detail)
+    # Flushed at once, so the wrapper has the line even when the hook's timeout
+    # kills this process later.
+    print(event + "\t" + detail, flush=True)
+
+
+def read_transcripts(main_path):
+    """Return what the main transcript and its subagents' say. Raises OSError
+    when the main one cannot be read; a subagent's is skipped."""
+    transcripts = Transcripts()
+    with open(main_path if isinstance(main_path, str) else "", encoding="utf-8", errors="replace") as lines:
+        transcripts.scan(lines, is_main=True)
+    for path in subagent_files(main_path):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as lines:
+                transcripts.scan(lines, is_main=False)
+        except OSError:
+            trace("skip-file", one_line(os.path.basename(path), MAX_REASON))
+    return transcripts
+
+
+def check_close(main_path, session):
+    """Return 0 when overrides cover session's failed completion, else 1."""
+    try:
+        overrides = read_transcripts(main_path).completion_overrides(session)
+    except OSError:
+        return 1
+    for finding, override in overrides.items():
+        trace("override", finding + " " + override.reason)
+    return 0 if overrides else 1
 
 
 def decide(data):
@@ -317,20 +367,12 @@ def decide(data):
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not is_gated(command):
         return 0
-    main_path = data.get("transcript_path")
-    transcripts = Transcripts()
+    trace("start", "")
     try:
-        with open(main_path if isinstance(main_path, str) else "", encoding="utf-8", errors="replace") as lines:
-            transcripts.scan(lines, is_main=True)
+        transcripts = read_transcripts(data.get("transcript_path"))
     except OSError:
         trace("skip", "unreadable-transcript")
         return 3
-    for path in subagent_files(main_path):
-        try:
-            with open(path, encoding="utf-8", errors="replace") as lines:
-                transcripts.scan(lines, is_main=False)
-        except OSError:
-            trace("skip-file", one_line(os.path.basename(path), MAX_REASON))
 
     open_ids = transcripts.open_ids()
     overrides = {finding: transcripts.override_for(finding) for finding in open_ids}
@@ -352,11 +394,16 @@ def main():
     # A reason can hold any character, and the locale may not be UTF-8.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    if len(sys.argv) == 3:
+        return check_close(sys.argv[1], sys.argv[2])
     try:
         data = json.load(sys.stdin)
     except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        trace("skip", "bad-payload")
         return 3
-    return decide(data) if isinstance(data, dict) else 3
+    return decide(data)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,8 @@ lines against a small pattern set; see the `anti-tangent-guard` README's
 "Comment-hygiene scan at close" for what it catches and misses). All three
 name the same recovery: reopen with `status=in_progress`, address the
 findings — or remove/rewrite the flagged comment — re-run
-`validate_completion`, then re-close.
+`validate_completion`, then re-close. A `verdict: fail` whose only critical or
+major findings are `text_matching` ones the human overrode is let through.
 
 That scan is narrower than the comment policy it enforces (§4.4 of
 [`implementer.md`](../protocol/implementer.md)): a small fixed pattern set covering full-line, trailing,

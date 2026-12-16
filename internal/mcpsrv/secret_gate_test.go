@@ -13,6 +13,7 @@ import (
 
 	"github.com/patiently/anti-tangent-mcp/internal/providers"
 	"github.com/patiently/anti-tangent-mcp/internal/secretgate"
+	"github.com/patiently/anti-tangent-mcp/internal/session"
 )
 
 func gateDir(t *testing.T) string {
@@ -72,6 +73,18 @@ func TestSecretGate_CompletionInputsRefused(t *testing.T) {
 			assert.Equal(t, 0, rv.Calls)
 		})
 	}
+}
+
+func TestSecretGate_ProgressDiffPathRefused(t *testing.T) {
+	rv := &fakeReviewer{name: "anthropic", resp: passResp("m")}
+	h := &handlers{deps: newDeps(t, rv)}
+	sid := h.deps.Sessions.Create(session.TaskSpec{Title: "T"}, "").ID
+	_, _, err := h.CheckProgress(context.Background(), nil, CheckProgressArgs{
+		SessionID: sid, WorkingOn: "w", DiffPath: writeFile(t, gateDir(t), "d.diff", "+key = "+"AKIA"+strings.Repeat("Q", 16)+"\n"),
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "secret gate")
+	assert.Equal(t, 0, rv.Calls)
 }
 
 func TestSecretGate_SymlinkToSecretRefused(t *testing.T) {

@@ -49,7 +49,8 @@ returned `session_id` — you'll thread it through subsequent calls.
 you suspect drift: a test that 'should' fail doesn't, or you've spent
 >5 min debugging behavior the spec leaves under-specified. Pass: the
 session_id, a one-sentence `working_on` summary, and the changed files. On
-an `agent_code` task also pass the change so far as `diff` or `diff_path`.
+an `agent_code` task also pass the change so far as `diff` or `diff_path`,
+made with step 3's recipe and limited to your task's own paths.
 
 **2b. CodeScene mid-task check (REQUIRED when codescene-mcp is
 configured in your host).** Call `pre_commit_code_health_safeguard` after
@@ -95,7 +96,7 @@ stop-and-ask (§4.3), not DONE.
   committed, diff the same paths from the commit the task started at
   (`git diff <task-base-commit> -- <task paths>`). An empty diff, or one holding `// snip` or a
   bare `...` line, is rejected. If your host sets `ANTI_TANGENT_PLAN_ROOTS`, the file must be
-  inside one of those roots. Reasons:
+  inside one of those roots; delete it afterwards if that puts it in the worktree. Reasons:
   https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/completion-diff.md
 
 **3b. CodeScene pre-DONE check (REQUIRED when codescene-mcp is

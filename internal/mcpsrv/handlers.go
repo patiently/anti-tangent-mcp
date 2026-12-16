@@ -207,7 +207,7 @@ func (h *handlers) ValidateTaskSpec(ctx context.Context, _ *mcp.CallToolRequest,
 	contextFiles, _, cerr := resolveContextPaths(args.ContextPaths, h.deps.Cfg)
 	if cerr != nil {
 		logOutcome = "context_paths_error"
-		return h.rejectTaskSpecContextPaths(cerr)
+		return h.rejectTaskSpecContextPaths(cerr, args.AgentCode != nil && *args.AgentCode)
 	}
 
 	resolved, err := h.taskSpecAgentNetwork(args)
@@ -633,12 +633,12 @@ func (h *handlers) CheckProgress(ctx context.Context, _ *mcp.CallToolRequest, ar
 		return h.rejectProgress(notFoundEnvelope("check_progress", args.SessionID, h.deps.Cfg.MidModel), clamp, 0)
 	}
 
-	diff, rejection, err := h.resolveProgressDiff(args)
+	diff, rejection, rejectedBytes, err := h.resolveProgressDiff(args)
 	if err != nil {
 		return nil, Envelope{}, err
 	}
 	if rejection != nil {
-		return h.rejectProgress(*rejection, clamp, 0)
+		return h.rejectProgress(*rejection, clamp, rejectedBytes)
 	}
 	payloadBytes := totalBytes(args.ChangedFiles) + len(diff)
 	if payloadBytes > h.deps.Cfg.MaxPayloadBytes {
@@ -1278,8 +1278,9 @@ func contextTooLargeEnvelope(tool string, err *contextTooLargeError, model confi
 // becomes a rejection envelope with no reviewer call, and any other
 // resolution failure (bad path, outside ANTI_TANGENT_PLAN_ROOTS) stays a
 // transport error. Kept out of ValidateTaskSpec, whose own branch count is
-// what this rejection would otherwise add to.
-func (h *handlers) rejectTaskSpecContextPaths(cerr error) (*mcp.CallToolResult, Envelope, error) {
+// what this rejection would otherwise add to. agentCode is the caller's
+// argument: no session exists yet for the stats record to read it from.
+func (h *handlers) rejectTaskSpecContextPaths(cerr error, agentCode bool) (*mcp.CallToolResult, Envelope, error) {
 	var tle *contextTooLargeError
 	if !errors.As(cerr, &tle) {
 		return nil, Envelope{}, cerr
@@ -1290,6 +1291,7 @@ func (h *handlers) rejectTaskSpecContextPaths(cerr error) (*mcp.CallToolResult, 
 		verdict:   env.Verdict,
 		findings:  env.Findings,
 		modelUsed: env.ModelUsed,
+		agentCode: agentCode,
 	})
 	return h.rejectionEnvelopeResult(env)
 }

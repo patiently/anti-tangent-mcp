@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `check_progress` and `validate_completion` envelopes of an `agent_code` session carry `human_override_required`, the ids of its open `text_matching` findings (`[]` when there are none), and the summary block prints them. While any is open the verdict is `fail` and `next_action` opens by naming the ids. An id closes only when a complete `validate_completion` review of a diff no longer raises it.
 - `controller_rulings` never waive a `text_matching` finding: a ruling on one is ignored, with a minor `ruling_not_applicable`. A repeated one never sets `escalate` or `redispatch_tier`.
 - `anti-tangent-guard` 0.9.0: a `PreToolUse` hook on `Bash`, `check-ship`, refuses `git push` and `gh pr create` while a `text_matching` finding is open and the human has not submitted `allow text-matching <id>: <reason>` in the main session. Every failure of the hook allows the command. Kill switch: `ANTI_TANGENT_TEXT_MATCH_GUARD=0`. Its README lists what it cannot see.
+- `anti-tangent-guard` 0.9.0: `check-task-complete` no longer asks to reopen a task whose last `validate_completion` failed only on `text_matching` findings the human has overridden. Any other critical or major finding, or an open id without an override, still does.
 - `anti-tangent-protocol` 0.8.0: `controller.md` says when to set `agent_code`, how to relay an open finding to the human and when to accept work with an overridden one; it needs anti-tangent-mcp 0.34.0 or later, since an older server rejects `agent_code`. The §4.2 implementer clause passes `agent_code`, sends a diff to `check_progress`, and stops on `agent_code_undeclared`.
 - Stats: `validate_task_spec`, `check_progress` and `validate_completion` events carry `agent_code`, omitted when false, and `agent_code_undeclared` is a counted criterion.
 
@@ -25,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- What auto-executes, for a guard pin bump from 0.8.1: a new hook runs before every `Bash` call. For a command that names `push` or `create` it reads the session's transcript and its subagents' transcripts, and writes to the trace log. No network call, credential read or other file write.
+- What auto-executes, for a guard pin bump from 0.8.1: a new hook runs before every `Bash` call. For a command that names `push` or `create` it reads the session's transcript and its subagents' transcripts, and writes to the trace log. `check-task-complete`, on a close whose verdict is `fail`, now reads the subagents' transcripts too. No network call, credential read or other file write.
 
 ## [0.33.0] - 2026-12-10
 

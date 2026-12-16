@@ -1,7 +1,9 @@
 import json
 import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 from check_ship import is_gated
@@ -17,9 +19,10 @@ def at(minute):
     return "2030-01-01T10:%02d:00.000Z" % minute
 
 
-def review(minute, ids, session="s1", tool="check_progress", findings=None, drop_key=False, persisted=False, error=False):
+def review(minute, ids, session="s1", tool="check_progress", findings=None, drop_key=False, persisted=False, error=False,
+           verdict=None):
     """One anti-tangent review: the assistant's call and its result."""
-    envelope = {"tool": tool, "session_id": session, "verdict": "fail" if ids else "pass",
+    envelope = {"tool": tool, "session_id": session, "verdict": verdict or ("fail" if ids else "pass"),
                 "findings": findings if findings is not None else
                 [{"id": i, "category": "text_matching", "evidence": "bot/reply.py:3 matches " + i} for i in ids or []]}
     if not drop_key:
@@ -54,6 +57,13 @@ def queued(minute, text, mode="prompt", kind="human"):
         "type": "queued_command", "prompt": text, "commandMode": mode, "origin": {"kind": kind}}}]
 
 
+def report(minute, text):
+    """A main-session tool result that is not an anti-tangent one: a subagent's
+    report, with the summary block it pasted."""
+    return [{"type": "user", "timestamp": at(minute), "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "agent1", "content": text}]}}]
+
+
 class GatedCommandTest(unittest.TestCase):
     def test_gated(self):
         for command in ("git push", "git push origin HEAD --force-with-lease", "git -C d push", "git -c a=b --git-dir x push",
@@ -61,6 +71,7 @@ class GatedCommandTest(unittest.TestCase):
                         "git \\\n  push", "if ! git push; then exit 1; fi", "/usr/bin/git push",
                         "gh pr create", "gh -R o/r pr create --title 'a; b'", "gh pr --repo o/r create",
                         "make test # quick\ngit push",
+                        "git push>log", "git push>>log 2>&1", "git push<in", "gh pr create>out",
                         # shlex cannot tokenise the open quote.
                         "git push # don't wait"):
             self.assertTrue(is_gated(command), command)
@@ -211,8 +222,8 @@ class CheckShipTest(unittest.TestCase):
         reason = "a|b c\u001b[31m" + "x" * 300
         self.assert_allowed(self.run_hook(review(1, [ID]), human(2, "allow text-matching %s: %s" % (ID, reason))))
         lines = self.trace().splitlines()
-        self.assertEqual(len(lines), 1)
-        recorded = lines[0].split(" | ")[-1]
+        self.assertEqual(len(lines), 2)
+        recorded = lines[1].split(" | ")[-1]
         self.assertEqual(recorded, ID + " " + ("abc[31m" + "x" * 300)[:200])
 
     def test_ungated_command_is_allowed_silently(self):
@@ -230,6 +241,34 @@ class CheckShipTest(unittest.TestCase):
         self.assert_refused(self.run_hook(review(1, [ID])))
         self.assertIn("skip-file | agent-x.jsonl", self.trace())
 
+    def test_unreadable_payload_allows_with_a_trace(self):
+        for payload in ("git push, not JSON", '["git push"]'):
+            with self.subTest(payload):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                self.assert_allowed(subprocess.run(
+                    [os.path.join(HOOKS, "check-ship")], input=payload, capture_output=True, text=True,
+                    env={**os.environ, "ANTI_TANGENT_GUARD_TRACE_LOG": self.log}, check=False))
+                self.assertIn("skip | bad-payload", self.trace())
+
+    def test_a_check_killed_midway_leaves_its_start_line(self):
+        # Opening a FIFO nobody writes to blocks, as a transcript too large to
+        # read in time would until the hook's timeout kills it.
+        os.mkfifo(self.main)
+        payload = {"session_id": "main", "transcript_path": self.main, "tool_input": {"command": "git push"}}
+        with subprocess.Popen([os.path.join(HOOKS, "check-ship")], stdin=subprocess.PIPE, text=True, start_new_session=True,
+                              env={**os.environ, "ANTI_TANGENT_GUARD_TRACE_LOG": self.log}) as hook:
+            try:
+                hook.stdin.write(json.dumps(payload))
+                hook.stdin.close()
+                deadline = time.monotonic() + 5
+                while not self.trace() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertIsNone(hook.poll())
+            finally:
+                os.killpg(hook.pid, signal.SIGKILL)
+        self.assertIn("ship | start", self.trace())
+
     def test_kill_switch(self):
         self.assert_allowed(self.run_hook(review(1, [ID]), ANTI_TANGENT_TEXT_MATCH_GUARD="0"))
 
@@ -244,6 +283,66 @@ class CheckShipTest(unittest.TestCase):
             fh.write("#!/bin/sh\ncat >/dev/null\nexit 2\n")
         os.chmod(os.path.join(path, "python3"), 0o755)
         return path + os.pathsep + os.environ["PATH"]
+
+
+class TaskCloseTest(unittest.TestCase):
+    """check-task-complete on a close whose last validate_completion failed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def close(self, *main, subagent=()):
+        path = os.path.join(self.tmp.name, "main.jsonl")
+        begin = [{"type": "assistant", "timestamp": at(0), "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "t0", "name": "TaskUpdate", "input": {"taskId": "1", "status": "in_progress"}}]}}]
+        folder = os.path.join(self.tmp.name, "main", "subagents")
+        os.makedirs(folder, exist_ok=True)
+        for target, groups in ((path, (begin, *main)), (os.path.join(folder, "agent-a1.jsonl"), subagent)):
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write("".join(json.dumps(e) + "\n" for group in groups for e in group))
+        self.log = os.path.join(self.tmp.name, "guard.log")
+        payload = {"hook_event_name": "PostToolUse", "tool_name": "TaskUpdate", "session_id": "main", "transcript_path": path,
+                   "tool_input": {"taskId": "1", "status": "completed"}}
+        return subprocess.run([os.path.join(HOOKS, "check-task-complete")], input=json.dumps(payload), capture_output=True,
+                              text=True, check=False, env={**os.environ, "ANTI_TANGENT_GUARD_TRACE_LOG": self.log,
+                                                       "ANTI_TANGENT_COMPLETION_GUARD": "1"})
+
+    def completion(self, minute, ids, *extra):
+        findings = [{"id": i, "severity": "critical", "category": "text_matching", "evidence": "e"} for i in ids]
+        return review(minute, ids, tool="validate_completion", findings=findings + list(extra), verdict="fail")
+
+    PASTED = report(2, "DONE\n\nanti-tangent envelope\n  tool:          validate_completion\n  session_id:    s1\n"
+                       "  verdict:       fail\n  human_override_required: %s\n" % ID)
+
+    def test_overridden_findings_do_not_reopen_the_task(self):
+        minor = {"id": OTHER, "severity": "minor", "category": "quality", "evidence": "e"}
+        for name, result in {
+            "called in this session": lambda: self.close(self.completion(1, [ID], minor), human(3, OVERRIDE)),
+            "pasted by a subagent": lambda: self.close(self.PASTED, human(3, OVERRIDE), subagent=[self.completion(1, [ID])]),
+        }.items():
+            with self.subTest(name):
+                got = result()
+                self.assertEqual((got.returncode, got.stderr), (0, ""))
+                with open(self.log, encoding="utf-8") as fh:
+                    self.assertIn("override | %s SMS opt-out is a carrier rule\n" % ID, fh.read())
+
+    def test_anything_else_still_reopens_it(self):
+        major = {"id": OTHER, "severity": "major", "category": "correctness", "evidence": "e"}
+        for name, main in {
+            "no override": (self.completion(1, [ID]),),
+            "override written by the agent": (self.completion(1, [ID]), report(3, OVERRIDE)),
+            "a second id without one": (self.completion(1, [ID, OTHER]), human(3, OVERRIDE)),
+            "an id a later check_progress opened": (self.completion(1, [ID]), human(3, OVERRIDE), review(4, [ID, OTHER])),
+            "another major finding": (self.completion(1, [ID], major), human(3, OVERRIDE)),
+            "a failed retry after the override": (self.completion(1, [ID]), human(3, OVERRIDE), self.completion(4, [ID], major)),
+            "a fail with nothing open": (self.completion(1, [], major), human(3, OVERRIDE)),
+            "a pasted block whose review is not in the transcripts": (self.PASTED, human(3, OVERRIDE)),
+        }.items():
+            with self.subTest(name):
+                got = self.close(*main)
+                self.assertEqual(got.returncode, 2)
+                self.assertIn("TASK CLOSED ON A FAILED anti-tangent VERDICT", got.stderr)
 
 
 if __name__ == "__main__":

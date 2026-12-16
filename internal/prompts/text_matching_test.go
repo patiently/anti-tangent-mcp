@@ -78,6 +78,7 @@ func TestImplementationGuidance_AgentCodeRule(t *testing.T) {
 	assert.NotContains(t, plain, "Never match on free-form text")
 	agent, err := ImplementationGuidance(true)
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(agent, strings.TrimRight(plain, "\n")))
-	golden(t, "implementation_guidance_agent_code", agent)
+	rule, ok := strings.CutPrefix(agent, strings.TrimRight(plain, "\n"))
+	require.True(t, ok, "the rule is appended to the shared guidance")
+	golden(t, "implementation_guidance_agent_code", rule)
 }
