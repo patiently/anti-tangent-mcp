@@ -156,7 +156,7 @@ implied; the reviewer has not yet seen your code.
 
 **Does `check_progress` catch failing tests?** No — the reviewer reasons over text, not execution. Use it for drift detection (scope creep, untouched ACs, unaddressed findings); run tests separately.
 
-**Cost / latency overhead.** Roughly 1–2 s and $0.001–$0.02 per call without `context_paths`. With a large attached set a single `validate_plan` round can reach ~$1.31 — [`controller.md`](controller.md) §5.8 has the measurement and its drivers. One mandatory `validate_plan` per handoff, two mandatory implementer calls per task (pre + post). Use a cheap-fast model for mid-checks, a stronger one for handoff/post.
+**Cost / latency.** Roughly 1–2 s and $0.001–$0.02 per call without `context_paths`. Attachments can take a `validate_plan` round to ~$1.31 ([`plan-review-args.md`](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/plan-review-args.md)). Mandatory: one `validate_plan` per handoff, two calls per task (pre + post). Use a cheap-fast model for mid-checks, a stronger one for handoff/post.
 
 **Where do I file bugs?** <https://github.com/patiently/anti-tangent-mcp/issues>.
 

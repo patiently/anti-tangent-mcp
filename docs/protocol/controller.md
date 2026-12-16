@@ -7,7 +7,7 @@ and end-of-run reporting. The clause you paste into each subagent lives in
 
 ## 5. For controllers — plan-handoff gate + dispatch addendum
 
-Controllers (any loop that dispatches implementers) have **two** responsibilities the implementer can't cover. A spec-driven run (core §1) has no plan unless you split it ("Splitting a spec"); otherwise only the dispatch clause applies.
+Controllers (any loop that dispatches implementers) have **two** responsibilities the implementer can't cover. A spec-driven run (core §1) that you do not split has no plan: only the dispatch clause applies.
 
 ### 5.1 Plan-handoff gate (REQUIRED before any dispatch)
 
@@ -36,7 +36,7 @@ A `pass` on round N is not an audit of rounds 1..N-1. The reviewer re-reads the 
 
 The implementing subagent still calls `validate_task_spec` in its own session (§4): two gates, two moments.
 
-**Why this matters:** a vague AC caught at handoff costs one `validate_plan` call (§5.8 on attachment cost); missed, it costs a wasted dispatch.
+**Why this matters:** a vague AC caught at handoff costs one `validate_plan` call (more with attachments: `plan-review-args.md`, §5.8); missed, it costs a wasted dispatch.
 
 **Skip this gate** when the plan has only one task (go straight to per-task validation), or on an unsplit spec-driven run (core §1).
 
@@ -66,13 +66,11 @@ sandbox: cheap Haiku, standard Sonnet, frontier Opus), and put
 - **cheap:** a review or CodeRabbit fix round on an open pull request, with
   at most 4 acceptance criteria, that does not meet the COMPLEX bar above.
   The pull request reviews it again.
-- **pattern-following work:** a plan task whose work copies a pattern already in the
-  repository, which its Context names (protocol text, a CHANGELOG entry, golden-file
-  regeneration, a test file mirroring another, wiring a field through). It is **cheap**
-  with at most 4 acceptance criteria, else **standard**, and never either when it meets
-  the COMPLEX bar above.
-- **frontier:** every other task. This is the default.
-- **standard:** the tier for pattern-following work with more than 4 criteria.
+- **cheap or standard:** a plan task whose work copies a pattern already in the repository,
+  which its Context names (protocol text, a CHANGELOG entry, golden-file regeneration, a test
+  file mirroring another, wiring a field through). **cheap** with at most 4 acceptance criteria,
+  else **standard**; neither when it meets the COMPLEX bar.
+- **frontier:** every other task, the default.
 
 A lightweight-mode task never calls `validate_task_spec`, so it records no
 tier and `by_dispatch_tier` leaves it out. That view counts a task under the
@@ -88,49 +86,58 @@ without the old one's findings and rulings.
 
 ### Splitting a spec
 
+Needs anti-tangent-mcp 0.35.0+ and, if installed, `anti-tangent-guard` 0.10.0+.
+
 A spec-driven run (core §1) is one task unless you split it. After reading the spec and the
-code, split when both hold: the work has parts that can be built and checked separately
-(disjoint files, or a layer another needs), and it pays: 6 or more acceptance
-criteria, or one part earns a lower tier than the rest. A spec's optional
-`## Implementation outline` (authoring.md §3.12) is a proposal you may change. Tell the
-human the decision and why in one line.
+code, split when both hold: its parts can be built and checked separately
+(disjoint files, or a layer another needs), and it pays: 6+ acceptance criteria, or one
+part earns a lower tier than the rest. A spec's optional `## Implementation outline`
+(authoring.md §3.12) is a proposal you may change. Tell the human the decision and why, in one line.
 
 **Plan file.** Write `<the spec's date and topic>-plan.md` beside the spec. It opens with the
-criterion → task mapping: every spec criterion is owned by exactly one task, and a task may add
-its own. Then the comment-policy pointer line (authoring.md §3.9), then one `### Task N:` block
-per part (§3.1 shape) with `**Depends on:**` and `**Tier:**` (authoring.md §3.12). Call
-`validate_plan` with `plan_path`, `spec_path` (the spec's absolute path) and `repo_root` until it
-passes (§5.1); it flags a criterion no task owns. Commit it.
+criterion → task mapping: exactly one task owns each spec criterion, and a task may add its own.
+Then the comment-policy pointer line (authoring.md §3.9), then one `### Task N:` block per part
+(§3.1 shape) with the §3.12 headers `**Depends on:**` and `**Tier:**`. Call `validate_plan` with
+`plan_path`, `spec_path` (absolute) and `repo_root` until it passes (§5.1). Commit it.
 
-**Waves.** A wave is every task whose dependencies are done. Dispatch a wave as parallel
-subagent calls in one message (in Claude Code, several `Agent` calls). Each prompt carries the
-§4.2 clause, `dispatch_tier`, `plan_run_id`, `task_index` and "commit only your Files". All tasks
-share the worktree, branch and index, so each commits by pathspec:
-`git add -- <its Files> && git commit -m "…" -- <its Files>`; a bare commit takes another task's staged files. Run the full suite after each wave, before the next.
+**Waves.** A wave is every task whose dependencies are done. Dispatch it as parallel subagent
+calls in one message; run the full suite before the next wave. The tasks share the worktree,
+branch and index. Implementers do not read this part, so each prompt carries the §4.2 clause,
+`dispatch_tier`, `plan_run_id`, `task_index` and these rules:
 
-**Task list.** Mirror the run in the host's task list (Claude Code: `TaskCreate`,
-`TaskUpdate`). One entry per plan task, with `addBlockedBy` from `Depends on:`; a gate "Full test
-suite and integration check", blocked by every task; a gate "Review and open the pull request"
-(in the sandbox, `/review-now finishup`), blocked by the first gate. An unsplit spec gets the same list with one task. A task is `in_progress` from dispatch until you accept its envelope. Set its
-`owner` to the subagent's name and its metadata to `tier`, `model`, `files` and, once reported,
-`anti_tangent_session_id`. The guard checks the close against that id.
+- Commit only your Files, by pathspec: `git add -- <Files> && git commit -m "…" -- <Files>`. A
+  bare commit takes another task's staged files. If git's index lock fails it, retry.
+- If you need a file outside your Files, stop and report.
+- If a test or build fails in files you do not own, another task may be mid-edit. Do not fix it:
+  test in a throwaway worktree of `HEAD` with only your changes, submit that output as evidence
+  and report the failure.
+
+**Task list.** Mirror the run, split or not, in the host's task list (Claude Code: `TaskCreate`).
+
+- **One entry per plan task,** with `addBlockedBy` from `Depends on:`. It is `in_progress` from
+  dispatch until you accept its envelope. Its `owner` is the subagent's name; its metadata holds
+  `tier`, `model`, `files` and, once reported, `anti_tangent_session_id`.
+- **Two gates:** "Full test suite and integration check", blocked by every task, then "Review and
+  open the pull request" (in the sandbox, `/review-now finishup`), blocked by the first. Mark a
+  gate `in_progress` once its blockers are closed and before you work on it. If you dispatch
+  implementers for it, store the last one's session id as the gate's `anti_tangent_session_id`
+  before closing it.
+
+The guard refuses a gate that skips these steps, and any close without a passing review from the
+stored session.
 
 **Report.** After the last task, call `plan_run_report`. The pull request carries
 `anti-tangent-plan-run:`, no session lines (outcome.md).
 
 **When a wave goes wrong:**
 
-- `parallel_file_overlap`: you add a dependency between the two tasks, or merge them.
-- An implementer needs a file outside its Files: it stops and reports. You extend its Files if no
-  parallel task holds that file; otherwise you wait, or redispatch after the other task.
-- A test or build fails in files the implementer does not own: another task may be mid-edit. The
-  implementer runs its tests in a throwaway worktree of `HEAD` with only its own changes,
-  submits that as evidence and reports the failure.
-- A commit fails on git's index lock: the implementer retries it.
-- `redispatch_tier` on one task: you redispatch that task alone, one tier up. Its dependents stay
-  blocked; the rest of the wave continues.
-- The suite fails after a wave: you attribute it by the failing task's files and redispatch that
-  task with the failure, same tier. If you cannot, stop and ask the human.
+- `parallel_file_overlap`: add a dependency between the two tasks, or merge them.
+- An implementer stops for a file outside its Files: add it if no parallel task holds that file;
+  otherwise wait, or redispatch after the other task.
+- `redispatch_tier` on one task: redispatch it alone, one tier up. Its dependents wait;
+  the rest of the wave continues.
+- The suite fails after a wave: attribute it by the failing files and redispatch that task with the
+  failure, same tier. If you cannot, stop and ask the human.
 
 ### 5.3 DONE-gate (recommended)
 
@@ -163,25 +170,24 @@ implementer back to re-validate a spec whose findings have stopped moving.
 
 ### 5.6 Per-call tool args and partial-response handling
 
-Every reviewer-calling tool takes an optional `max_tokens_override` (clamped to a ceiling), and
-`validate_plan` takes `mode` (`"quick"` or `"thorough"`, default thorough). A response with
+Every reviewer-calling tool takes `max_tokens_override` (clamped to a ceiling);
+`validate_plan` takes `mode` (`"quick"`, or `"thorough"` by default). A response with
 `partial: true` recovered its complete findings from a truncated review. Passing `validate_plan`
-calls are cached for 3 minutes. Full rules: [`plan-review-args.md`](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/plan-review-args.md#56-per-call-tool-args-and-partial-response-handling).
+calls are cached for 3 minutes. Details: [`plan-review-args.md`](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/plan-review-args.md).
 
 ### 5.7 Using review-context features
 
 `pinned_by` names the tests, docs or commands that back a terse criterion. `phase: "post"` only
-recovers a session after the work already happened. `controller_verified_references` lists paths and
+recovers a session after the work happened. `controller_verified_references` lists paths and
 symbols you grepped; it suppresses matching `unverifiable_codebase_claim` findings by substring.
-Examples and matching rules: [`plan-review-args.md`](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/plan-review-args.md#57-using-review-context-features).
+Details: [`plan-review-args.md`](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/plan-review-args.md).
 
 ### 5.8 Attaching source files: `context_paths` and `repo_root`
 
 `context_paths` (absolute paths, at most 50, read whole, refused when oversized) lets the reviewer
 verify claims against the real files, at a cost of about twice the plan's size per round: attach
 only what the plan makes claims about. `repo_root` enables the disk tier of the Create/Modify check;
-an unresolvable one is a minor finding, never fatal. Costs and tiers:
-[`plan-review-args.md`](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/plan-review-args.md#58-attaching-source-files-context_paths-and-repo_root).
+an unresolvable one is a minor finding, never fatal. Details: [`plan-review-args.md`](https://github.com/patiently/anti-tangent-mcp/blob/main/docs/team-setup/plan-review-args.md).
 
 ### 5.9 Ruling on an escalation
 

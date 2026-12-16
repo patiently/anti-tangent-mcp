@@ -23,7 +23,8 @@ arrives in `validate_task_spec`'s `implementation_guidance`.
 dispatched with a lightweight heading, which the edit gate exempts; the controller does not open a
 session of its own to unlock edits.
 
-`validate_plan` stays for hosts that run multi-task plans: use it when several briefs must land together.
+`validate_plan` is for multi-task plans: use it for a split spec ("Splitting a spec"), or when several
+briefs must land together.
 
 ### 7.2 Parallelism
 
