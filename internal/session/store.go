@@ -174,15 +174,13 @@ func (s *Store) UpdateTextMatches(id string, raised []string, replace bool) []st
 	if !ok {
 		return nil
 	}
-	if replace {
-		for base := range sess.TextMatches {
-			sess.TextMatches[base] = false
-		}
+	if sess.TextMatches == nil {
+		sess.TextMatches = map[string]bool{}
+	}
+	for base := range sess.TextMatches {
+		sess.TextMatches[base] = sess.TextMatches[base] && !replace
 	}
 	for _, base := range raised {
-		if sess.TextMatches == nil {
-			sess.TextMatches = map[string]bool{}
-		}
 		sess.TextMatches[base] = true
 	}
 	sess.LastAccessed = time.Now()

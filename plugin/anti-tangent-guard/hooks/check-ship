@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# PreToolUse hook on Bash: refuse `git push` and `gh pr create` while a
+# text_matching finding is open that the human has not overridden. The Python
+# body owns the command and transcript work; this wrapper owns the kill switch,
+# the trace log and the exit-code mapping, the same split as check-task-start.
+# Every failure allows.
+set -uo pipefail
+
+[[ "${ANTI_TANGENT_TEXT_MATCH_GUARD:-1}" == "0" ]] && exit 0
+
+# This runs before every Bash call, so a payload that names neither gated
+# subcommand leaves here, before Python starts or a trace line is written.
+ATG_INPUT="$(cat)"
+[[ "$ATG_INPUT" == *push* || "$ATG_INPUT" == *create* ]] || exit 0
+
+PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+TRACE_LOG="${ANTI_TANGENT_GUARD_TRACE_LOG:-/tmp/claude-hooks/anti-tangent-guard.log}"
+# Mode 700 on creation: the default lives in a world-writable directory.
+mkdir -p -m 700 "$(dirname "$TRACE_LOG")" 2>/dev/null || true
+ATG_SESSION="-"
+
+atg_rotate_trace() {
+    local max=${ANTI_TANGENT_GUARD_TRACE_MAX_BYTES:-1048576} size
+    [[ "$max" =~ ^[0-9]+$ ]] || max=1048576
+    [[ -L "$TRACE_LOG" ]] && return 0
+    [[ -f "$TRACE_LOG" ]] || return 0
+    size=$(wc -c < "$TRACE_LOG" 2>/dev/null) || return 0
+    [[ "$size" -gt "$max" ]] || return 0
+    mv -f "$TRACE_LOG" "$TRACE_LOG.1" 2>/dev/null || true
+    return 0
+}
+atg_rotate_trace
+
+trace() {
+    # Never append through a symlink, and scrub the field separators out of
+    # every argument at the sink: a newline or "|" reaching printf would split
+    # one record into two.
+    [[ -L "$TRACE_LOG" ]] && return 0
+    local ev=${1:-?} detail=${2:-}
+    ev=${ev//[$'\r\n|']/}
+    detail=${detail//[$'\r\n|']/}
+    printf '%s | s=%s | ship | %s%s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ATG_SESSION" "${ev:-?}" "${detail:+ | $detail}" \
+        >> "$TRACE_LOG" 2>/dev/null || true
+}
+
+ATG_SESSION_RAW=$(printf '%s' "$ATG_INPUT" | jq -r '
+    def short: tostring | gsub("[^A-Za-z0-9_-]"; "") | .[0:8];
+    ((.session_id // "") | short) as $s | ((.agent_id // "") | short) as $a
+    | if $a == "" then $s else $s + "." + $a end' 2>/dev/null) || ATG_SESSION_RAW=""
+[[ -n "$ATG_SESSION_RAW" ]] && ATG_SESSION="$ATG_SESSION_RAW"
+
+command -v python3 >/dev/null 2>&1 || { trace "skip" "no-python3"; exit 0; }
+[[ -r "$PLUGIN_ROOT/hooks/check_ship.py" ]] || { trace "skip" "no-body"; exit 0; }
+
+# The body prints one "<event><TAB><detail>" line per trace line on stdout and
+# the message for the model on stderr, which passes through untouched.
+ATG_LINES=$(printf '%s' "$ATG_INPUT" | ATG_TRACE_LOG="$TRACE_LOG" python3 -I -B "$PLUGIN_ROOT/hooks/check_ship.py")
+status=$?
+blocked=""
+while IFS=$'\t' read -r ev detail; do
+    [[ -n "$ev" ]] || continue
+    [[ "$ev" == "block" ]] && blocked=1
+    trace "$ev" "$detail"
+done <<< "$ATG_LINES"
+case "$status" in
+    0|3) exit 0 ;;
+    2)
+        # The interpreter itself exits 2 when it cannot start the body. Only
+        # the body's own exit 2 comes with a block line, and only that blocks.
+        [[ -n "$blocked" ]] && exit 2
+        trace "error" "python-exit=2"; exit 0 ;;
+    *) trace "error" "python-exit=$status"; exit 0 ;;
+esac

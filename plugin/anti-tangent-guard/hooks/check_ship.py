@@ -1,0 +1,362 @@
+"""PreToolUse body for Bash: refuse `git push` and `gh pr create` while a
+text_matching finding is open and the human has not overridden it.
+
+Reads the hook payload as JSON on stdin; the wrapper consumes the hook's own
+stdin and re-feeds it here, so nothing else in this process may read stdin.
+Exit 0 = allow, 2 = block (the message is on stderr), 3 = allow without
+deciding. The wrapper maps every other exit to allow. stdout carries one
+tab-separated "<event>\t<detail>" line per trace line to write; the wrapper
+only blocks on an exit 2 that came with a "block" line, because the
+interpreter itself exits 2 when it cannot start this file.
+
+The server cannot see an override, so it keeps listing an overridden id. What
+decides is the transcripts: the anti-tangent results in the main session's and
+its subagents' say which ids are open, and a message the human submitted in the
+main session's says which are overridden. Inside a subagent, transcript_path is
+already the parent's.
+
+Records are ordered by their timestamp and never by line: a subagent's file and
+the main one grow at the same time.
+"""
+import collections
+import datetime
+import json
+import os
+import re
+import shlex
+import sys
+import unicodedata
+
+# The wrapper runs this under python3 -I, which leaves the script's own
+# directory off sys.path, so the sibling module is put back by hand.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from check_task_start import as_list, text_of  # noqa: E402
+
+TOOL_PREFIX = "mcp__anti-tangent__"
+SPEC_TOOL = TOOL_PREFIX + "validate_task_spec"
+REVIEW_TOOLS = (TOOL_PREFIX + "check_progress", TOOL_PREFIX + "validate_completion")
+OPEN_KEY = "human_override_required"
+PERSISTED = "<persisted-output>"
+OVERRIDE_PHRASE = "allow text-matching"
+# A line is parsed only when it can matter: an anti-tangent call, one of its
+# results, or an override. A main transcript can be tens of megabytes, most of
+# it other tools' output.
+WATCHED = (TOOL_PREFIX, OPEN_KEY, "validate_task_spec", OVERRIDE_PHRASE)
+
+OPERATORS = ";&|()\n"
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
+SHELL_WORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time"}
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+GH_VALUE_OPTIONS = {"-R", "--repo"}
+
+FINDING_ID = re.compile(r"(f_[0-9a-f]{8})(?:-\d+)?")
+OVERRIDE_LINE = re.compile(OVERRIDE_PHRASE + r" (f_[0-9a-f]{8})(?:-\d+)?:\s*(\S.*)")
+HUMAN_PROMPT_SOURCES = ("typed", "queued", "suggestion_accepted")
+
+MAX_REASON = 200
+MAX_EVIDENCE = 600
+EARLIEST = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+
+BLOCK_MESSAGE = """SHIP REFUSED: open text_matching finding(s) without a human override
+
+anti-tangent found code that matches on free-form text a person or a model
+wrote. This command is refused until each finding below is closed or overridden.
+
+{items}
+Either fix the matcher (act on a structured value the model returns instead of
+its words) and call mcp__anti-tangent__validate_completion with the complete
+diff, which closes the finding, or stop, show the human the findings above, and
+ask for an override. The human overrides one by submitting its "allow
+text-matching" line, with a reason, as a message in the main session. The line
+counts only when the human submits it: writing it yourself changes nothing, and
+neither does a controller ruling.
+
+Whether this gate is on is the user's setting. Do not change it. (Trace: {trace})
+"""
+
+Review = collections.namedtuple("Review", "at session ids findings")
+Spec = collections.namedtuple("Spec", "at session title")
+Override = collections.namedtuple("Override", "at id reason")
+
+
+def split_parts(command):
+    """Return the command's parts, each a list of words, split at the shell's
+    operators. Quoted operators are text. A quoted word made only of operator
+    characters is taken for an operator, and a command shlex cannot tokenise is
+    split without regard to quotes: both err toward checking a command, which
+    is only refused when an id is open."""
+    command = command.replace("\\\n", "")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=OPERATORS)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return [[word.strip("'\"") for word in part.split()]
+                for part in re.split("[" + re.escape(OPERATORS) + "]+", command)]
+    parts = [[]]
+    for token in tokens:
+        if token and all(ch in OPERATORS for ch in token):
+            parts.append([])
+        else:
+            parts[-1].append(token)
+    return parts
+
+
+def subcommands(words, value_options):
+    """Return the words that are neither an option nor the value of one."""
+    out = []
+    skip = False
+    for word in words:
+        if skip:
+            skip = False
+        elif word in value_options:
+            skip = True
+        elif not word.startswith("-"):
+            out.append(word)
+    return out
+
+
+def ships(words):
+    """Report whether one command part is a git push or a gh pr create."""
+    start = 0
+    while start < len(words) and (ASSIGNMENT.match(words[start]) or words[start] in SHELL_WORDS):
+        start += 1
+    if start == len(words):
+        return False
+    program, rest = os.path.basename(words[start]), words[start + 1:]
+    if program == "git":
+        return subcommands(rest, GIT_VALUE_OPTIONS)[:1] == ["push"]
+    if program == "gh":
+        return subcommands(rest, GH_VALUE_OPTIONS)[:2] == ["pr", "create"]
+    return False
+
+
+def is_gated(command):
+    return any(ships(words) for words in split_parts(command))
+
+
+def timestamp(entry):
+    """Return the record's time, or None when it has none that parses."""
+    raw = entry.get("timestamp")
+    if not isinstance(raw, str):
+        return None
+    try:
+        at = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)
+
+
+def base_id(value):
+    """Return a finding id without its -n suffix, or "" for anything else."""
+    match = FINDING_ID.fullmatch(value) if isinstance(value, str) else None
+    return match.group(1) if match else ""
+
+
+def one_line(text, limit):
+    """Return text without control, format or line-separator characters and
+    without the trace's field separator, cut to limit characters."""
+    kept = (" " if ch in "\t\r\n" else ch for ch in text if ch in "\t\r\n" or
+            (ch != "|" and unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp")))
+    return "".join(kept).strip()[:limit]
+
+
+def envelope_of(entry, block):
+    """Return the envelope a tool_result block carries, or None. A result too
+    large to show inline is a pointer to a file, and the record's own
+    toolUseResult then holds the full text."""
+    text = text_of(block.get("content"))
+    if text.lstrip().startswith(PERSISTED):
+        text = text_of(entry.get("toolUseResult"))
+    try:
+        envelope = json.loads(text)
+    except ValueError:
+        return None
+    return envelope if isinstance(envelope, dict) else None
+
+
+def human_text(entry):
+    """Return the text of a message the human submitted, or "" for any other
+    record: model text, tool output, another agent's or session's message, a
+    launch prompt and a compaction summary all land in the transcript too."""
+    if entry.get("type") == "user":
+        origin = entry.get("origin")
+        if (isinstance(origin, dict) and origin.get("kind") == "human"
+                and entry.get("promptSource") in HUMAN_PROMPT_SOURCES
+                and not any(entry.get(flag) for flag in ("isMeta", "isCompactSummary", "isSidechain"))):
+            message = entry.get("message")
+            return text_of(message.get("content")) if isinstance(message, dict) else ""
+        return ""
+    attachment = entry.get("attachment")
+    if entry.get("type") == "attachment" and isinstance(attachment, dict):
+        origin = attachment.get("origin")
+        if (attachment.get("type") == "queued_command" and attachment.get("commandMode") == "prompt"
+                and isinstance(origin, dict) and origin.get("kind") == "human"):
+            return text_of(attachment.get("prompt"))
+    return ""
+
+
+class Transcripts:
+    """What the transcripts say: the reviews, the task sessions and the
+    overrides, from every file scanned."""
+
+    def __init__(self):
+        self.reviews = []
+        self.specs = []
+        self.overrides = []
+
+    def scan(self, lines, is_main):
+        """Fold one file's lines in. Only the main session's file can hold an
+        override. A line that does not parse is no information."""
+        calls = {}
+        for line in lines:
+            if not any(word in line for word in WATCHED):
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            if is_main:
+                self._add_overrides(entry)
+            message = entry.get("message")
+            if not isinstance(message, dict):
+                continue
+            for block in as_list(message.get("content")):
+                if isinstance(block, dict):
+                    self._add_block(entry, block, calls)
+
+    def _add_overrides(self, entry):
+        at = timestamp(entry)
+        if at is None:
+            return
+        for line in re.split(r"\r\n|\r|\n", human_text(entry)):
+            match = OVERRIDE_LINE.fullmatch(line.strip())
+            reason = one_line(match.group(2), MAX_REASON) if match else ""
+            if reason:
+                self.overrides.append(Override(at, match.group(1), reason))
+
+    def _add_block(self, entry, block, calls):
+        if entry.get("type") == "assistant" and block.get("type") == "tool_use":
+            if isinstance(block.get("id"), str) and str(block.get("name")).startswith(TOOL_PREFIX):
+                calls[block["id"]] = block
+            return
+        if entry.get("type") != "user" or block.get("type") != "tool_result" or block.get("is_error"):
+            return
+        call = calls.get(block["tool_use_id"]) if isinstance(block.get("tool_use_id"), str) else None
+        if call is None:
+            return
+        envelope = envelope_of(entry, block)
+        session = envelope.get("session_id") if envelope else None
+        if isinstance(session, str) and session:
+            self._add_result(timestamp(entry), call, session, envelope)
+
+    def _add_result(self, at, call, session, envelope):
+        if call["name"] == SPEC_TOOL:
+            given = call.get("input")
+            title = given.get("task_title") if isinstance(given, dict) else None
+            if at is not None and isinstance(title, str):
+                self.specs.append(Spec(at, session, title.strip()))
+        elif call["name"] in REVIEW_TOOLS and isinstance(envelope.get(OPEN_KEY), list):
+            ids = {base_id(value) for value in envelope[OPEN_KEY]} - {""}
+            self.reviews.append(Review(at or EARLIEST, session, ids, as_list(envelope.get("findings"))))
+
+    def superseded(self, session):
+        """Report whether a later task of the same title replaced session."""
+        own = [spec for spec in self.specs if spec.session == session]
+        return any(other.session != session and other.title == spec.title and other.at > spec.at
+                   for spec in own for other in self.specs)
+
+    def open_ids(self):
+        """Return the base ids open in the latest review of each session."""
+        latest = {}
+        for review in self.reviews:
+            if review.session not in latest or review.at >= latest[review.session].at:
+                latest[review.session] = review
+        ids = set()
+        for session, review in latest.items():
+            if not self.superseded(session):
+                ids |= review.ids
+        return sorted(ids)
+
+    def override_for(self, finding):
+        """Return the latest override of finding the human submitted after a
+        review first listed it, or None."""
+        first = min(review.at for review in self.reviews if finding in review.ids)
+        valid = [o for o in self.overrides if o.id == finding and o.at > first]
+        return max(valid, key=lambda o: o.at) if valid else None
+
+    def evidence_for(self, finding):
+        found, at = "", EARLIEST
+        for review in self.reviews:
+            for item in review.findings:
+                if (isinstance(item, dict) and base_id(item.get("id")) == finding
+                        and isinstance(item.get("evidence"), str) and review.at >= at):
+                    found, at = item["evidence"], review.at
+        return one_line(found, MAX_EVIDENCE) or "(the review recorded none)"
+
+
+def subagent_files(main_path):
+    root = os.path.join(os.path.splitext(main_path)[0], "subagents")
+    return sorted(os.path.join(folder, name) for folder, _, names in os.walk(root)
+                  for name in names if name.endswith(".jsonl"))
+
+
+def trace(event, detail):
+    print(event + "\t" + detail)
+
+
+def decide(data):
+    """Return the exit code for one hook payload, printing its trace lines and,
+    for a refusal, the message."""
+    tool_input = data.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str) or not is_gated(command):
+        return 0
+    main_path = data.get("transcript_path")
+    transcripts = Transcripts()
+    try:
+        with open(main_path if isinstance(main_path, str) else "", encoding="utf-8", errors="replace") as lines:
+            transcripts.scan(lines, is_main=True)
+    except OSError:
+        trace("skip", "unreadable-transcript")
+        return 3
+    for path in subagent_files(main_path):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as lines:
+                transcripts.scan(lines, is_main=False)
+        except OSError:
+            trace("skip-file", one_line(os.path.basename(path), MAX_REASON))
+
+    open_ids = transcripts.open_ids()
+    overrides = {finding: transcripts.override_for(finding) for finding in open_ids}
+    blocked = [finding for finding in open_ids if overrides[finding] is None]
+    if blocked:
+        items = "".join("- {0}: {1}\n  To override, the human submits:  allow text-matching {0}: <reason>\n\n".format(
+            finding, transcripts.evidence_for(finding)) for finding in blocked)
+        sys.stderr.write(BLOCK_MESSAGE.format(items=items, trace=os.environ.get("ATG_TRACE_LOG", "")))
+        trace("block", " ".join(blocked))
+        return 2
+    for finding in open_ids:
+        trace("override", finding + " " + overrides[finding].reason)
+    if not open_ids:
+        trace("pass", "none-open")
+    return 0
+
+
+def main():
+    # A reason can hold any character, and the locale may not be UTF-8.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return 3
+    return decide(data) if isinstance(data, dict) else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -188,6 +188,9 @@ jobs:
       - name: Progress reminder
         run: python3 -B plugin/anti-tangent-guard/hooks/check_progress_nudge_test.py
 
+      - name: Ship gate
+        run: python3 -B plugin/anti-tangent-guard/hooks/check_ship_test.py
+
       - name: Calibration corpus builder
         run: python3 -B plugin/anti-tangent-guard/evals/build-jev-comments-test.py
 
