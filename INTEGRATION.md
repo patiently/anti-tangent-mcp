@@ -12,7 +12,7 @@ while working on **specced tasks, from an implementation plan or a spec**.
 | [`implementer.md`](docs/protocol/implementer.md) | implementing subagents | §4 lifecycle, the paste-in dispatch clause, lightweight mode, CodeScene companion, §4.4 comment policy |
 | [`controller.md`](docs/protocol/controller.md) | controllers | §5 plan-handoff gate, dispatch addendum, §5.3 DONE-gate, end-of-run reporting |
 | [`outcome.md`](docs/protocol/outcome.md) | controllers, at the end of a run | §5.10 recording the independent review's outcome |
-| [`cycle.md`](docs/protocol/cycle.md) | controllers | §7 the development cycle: stages, parallelism, roles, revisiting, investigating a reported error |
+| [`cycle.md`](docs/protocol/cycle.md) | controllers | §7 the development cycle: stages, parallelism, roles, revisiting, investigating an error or missed bar |
 | [`project-knowledge.md`](docs/protocol/project-knowledge.md) | controllers, only with a KB | prime/extract loop, note types, Basic Memory translation |
 
 The seven parts live in `docs/protocol/`; the installer rewrites these paths to your local copy.

@@ -111,7 +111,8 @@ special-casing its inputs, or re-running until it passes.
 If two attempts leave the same command failing with the same symptom, stop
 and report: the failure, each cause you tested, what each run showed, and the
 state you left the tree in. A different failure is progress, not a third
-attempt.
+attempt, except for a pass rate: a change that leaves the rate under its bar,
+or makes a neighbouring test worse, is an attempt whichever cases fail.
 
 
 When the task is a bug fix, first write the test that reproduces the bug and
