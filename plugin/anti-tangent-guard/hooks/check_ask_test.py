@@ -97,13 +97,13 @@ class ReturnCycleTest(Base):
     def test_session_and_agent_keep_separate_markers(self):
         judge = Recorder(answer(True))
         run(payload(session="a"), self.env(), transport=judge)
-        for other in (payload(session="b"), payload(session="a", agent="sub1")):
+        for other in (payload(session="b"), payload(session="a", agent="sub1"), payload(session="a!")):
             out, _ = run(other, self.env(), transport=judge)
             self.assertIn("deny", out)
-        self.assertEqual(len(judge.calls), 3)
+        self.assertEqual(len(judge.calls), 4)
         out, _ = run(payload(session="a", agent="sub1"), self.env(), transport=judge)
         self.assertEqual(out, "")
-        self.assertEqual(len(judge.calls), 3)
+        self.assertEqual(len(judge.calls), 4)
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores directory modes")
     def test_unwritable_state_directory_passes_with_no_state(self):

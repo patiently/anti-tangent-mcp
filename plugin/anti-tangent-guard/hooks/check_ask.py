@@ -277,8 +277,8 @@ def run(raw, env, transport=http, url=URL, deadline=DEADLINE_S):
         return _failed("bad-input")[1:]
     if data.get("tool_name") != TOOL:
         return "", ""
-    marker = marker_path(os.path.dirname(trace_log), _id(data.get("session_id")),
-                         _id(data.get("agent_id"))) if trace_log else ""
+    marker = marker_path(os.path.dirname(trace_log), _text(data.get("session_id")),
+                         _text(data.get("agent_id"))) if trace_log else ""
     key = env.get("GEMINI_API_KEY") or ""
     tool_input = data.get("tool_input")
     body = request_body(tool_input.get("questions") if isinstance(tool_input, dict) else None)
