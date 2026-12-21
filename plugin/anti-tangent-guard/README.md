@@ -1,6 +1,6 @@
 # anti-tangent-guard
 
-Six hooks enforcing anti-tangent-mcp's conventions. Five are on by default: a `PostToolUse` hook that
+Seven hooks enforcing anti-tangent-mcp's conventions. Five are on by default: a `PostToolUse` hook that
 mandates the `validate_completion` gate at task close, blocks a full-protocol
 close that ran with no task session, and detects when submitted diffs add
 comments carrying change history; a `PreToolUse` hook on `Edit`/`Write`/
@@ -18,6 +18,11 @@ Two more behaviours are **off by default** and turned on together by one switch,
 sixth hook, on `Stop` and `SubagentStop`, adds a **stop check** that asks a session to close
 the task it opened before it stops, blocking the stop once per stretch of edits. They exist for a spec-driven workflow with no plan, where no
 `TaskUpdate` ever fires. See "Edit gate (opt-in)" and "Stop check (opt-in)" below.
+
+The seventh, `check-ask` on `AskUserQuestion`, is **off by default** too: with
+`ANTI_TANGENT_ASK_JUDGE=1` and a `GEMINI_API_KEY` it sends back a question that asks the owner to
+retry, ship or park after a missed measurement without naming a cause or offering to find one. See
+"Question judge (opt-in)" below.
 
 ## Active on install
 
@@ -612,6 +617,55 @@ Every failure allows: no `python3`, an unreadable main transcript or a malformed
 and the hook's entry in `hooks.json` carries a 10-second timeout. A subagent transcript that
 cannot be read is skipped with a trace line. Kill switch: `ANTI_TANGENT_TEXT_MATCH_GUARD=0`.
 
+## Question judge (opt-in)
+
+`check-ask` fires before every `AskUserQuestion` call. It exists for sessions that measure an LLM
+product with repeated runs: when a fix misses its bar, the session tends to ask the owner "another
+round, ship below the bar, or park?", and finding out why the runs fail is not one of the choices.
+The hook sends such a question back once, with a reason that asks for the cause and its evidence, or
+for an option that finds it first (the `investigate` skill, or a read-only investigator subagent).
+
+**Switch.** `ANTI_TANGENT_ASK_JUDGE`:
+
+| Value | Behaviour |
+|---|---|
+| `1` | Judge each question and return the ones the judge flags. |
+| `log` | Judge and record the decision as `would-return`, never return anything (shadow mode). |
+| unset, or anything else | Off. The hook exits before reading its input and writes nothing. |
+
+It also needs `GEMINI_API_KEY`, a separate variable from the server's reviewer key so an operator
+can send the guard's question text with a different key. **Turning it on sends every question's text
+and option labels to Google.** That is why it is off by default; run `log` first and read the
+decisions before choosing `1`.
+
+**Judge.** One `POST` to `gemini-3.1-flash-lite`'s `generateContent` endpoint, with a fixed rubric
+as the system text, the questions and their options as the user text (headers are not sent),
+temperature 0 and a JSON response. The URL, host and model are constants: the hook reads no URL,
+host or model variable, ignores `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`, refuses every redirect,
+sends the key only in the `x-goog-api-key` header, reads at most 64 KiB of answer, and gives up
+after 5 seconds of wall-clock time.
+
+**At most one return in a row.** A returned question leaves a marker in the trace log's directory,
+keyed on `session_id` and `agent_id`. The next question from that session passes unjudged and
+removes the marker, so asking again unchanged always goes through, and the question after that is
+judged again. When the marker cannot be created (the directory is missing, read-only or full), the
+question passes and the hook prints `no-state` on stderr: a question that cannot be recorded is
+never returned, so the hook cannot trap a session.
+
+**Fail open.** Every path that lets a question through exits 0 with empty stdout; it never prints
+`allow`, which for `AskUserQuestion` would drop the owner's answers. A missing key, the deadline, a
+non-200 answer, a redirect, an oversized or unparseable body all pass with one stderr line naming
+the error class.
+
+**Decision log.** While the switch is `1` or `log`, each call appends one line to the trace log
+(same file, same rotation): time, session, `ask`, the decision (`returned`, `would-return`,
+`passed`, `skipped-marker`, `failed-open:<class>` or `no-state`), the mode, the full `session_id`,
+`agent_id` and `tool_use_id`. The `tool_use_id` matches a line to the question in the transcript.
+The line never holds the question text or the judge's answer, which can quote it.
+
+**What it cannot see.** A round a controller approves without asking, and a round ordered by
+`SendMessage` to a running worker.
+
 ## Write-time comment guard (PreToolUse hook)
 
 A `PreToolUse` hook on `Edit` and `Write` tool calls scans added lines in the
@@ -995,6 +1049,16 @@ exempt.
 
 `0` turns off the ship gate alone. Any other value, or unset, leaves it on.
 
+### `ANTI_TANGENT_ASK_JUDGE`
+
+`1` turns on the question judge, `log` runs it in shadow mode, and any other value, or unset,
+leaves it off. See "Question judge (opt-in)".
+
+### `GEMINI_API_KEY`
+
+The Gemini API key the question judge sends in its `x-goog-api-key` header. Unset or empty
+lets every question through with `failed-open:no-key` even when `ANTI_TANGENT_ASK_JUDGE` is on.
+
 ### `ANTI_TANGENT_PROGRESS_EDITS`
 
 How many edits a task makes after `validate_task_spec` before the progress
@@ -1023,6 +1087,8 @@ number above zero is ignored and the default applies.
   one of the three switches above: the reminder is a separate hook.
 - `ANTI_TANGENT_TEXT_MATCH_GUARD=0` disables the ship gate (`PreToolUse` on
   `Bash`) and nothing else. It is a separate hook too.
+- `ANTI_TANGENT_ASK_JUDGE` unset or not `1` or `log` disables the question judge
+  (`PreToolUse` on `AskUserQuestion`), which is the default. It is a separate hook.
 - `ANTI_TANGENT_JEV` unset or not exactly `1` disables the semantic tier alone,
   leaving the pattern tier, the completion gate and the start gate untouched.
   It has no bearing on the `PostToolUse` hook or the three switches above:
