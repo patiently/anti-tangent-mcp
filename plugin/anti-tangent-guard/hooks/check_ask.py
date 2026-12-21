@@ -95,15 +95,19 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedire
 def http(url, body, key, timeout):
     """One POST, one attempt. The key travels only in a header, so no error
     message that prints the URL can print it. urllib raises HTTPError for
-    every status outside 2xx, a refused redirect included; its code is what
-    the log names."""
+    every status outside 2xx, a refused redirect included, so the explicit
+    status check is what catches a 2xx other than 200; either way the code
+    is what the log names."""
     req = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "x-goog-api-key": key})
     try:
         with _OPENER.open(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                raise JudgeError("http-%d" % resp.status)
             raw = resp.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
+        exc.close()
         raise JudgeError("http-%d" % exc.code)
     if len(raw) > MAX_RESPONSE_BYTES:
         raise JudgeError("oversized")

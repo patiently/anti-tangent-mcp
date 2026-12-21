@@ -13,7 +13,7 @@ import unittest
 import urllib.error
 
 import check_ask
-from check_ask import REASON, RUBRIC, URL, run
+from check_ask import REASON, RUBRIC, run
 
 HOOKS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HOOKS)))
@@ -261,7 +261,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.path.endswith("/huge"):
             body = b" " * (check_ask.MAX_RESPONSE_BYTES + 1)
-        self.send_response(200)
+        self.send_response(206 if self.path.endswith("/partial") else 200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -306,8 +306,9 @@ class RealOpenerTest(Base):
         self.assertNotIn("k-secret", path)
         self.assertEqual([k for k, v in headers.items() if "k-secret" in v], ["X-Goog-Api-Key"])
 
-    def test_a_redirect_and_an_oversized_body_fail_open(self):
-        for suffix, cls in (("/redirect", "http-302"), ("/forbidden", "http-403"), ("/huge", "oversized")):
+    def test_a_redirect_a_non_200_answer_and_an_oversized_body_fail_open(self):
+        for suffix, cls in (("/redirect", "http-302"), ("/forbidden", "http-403"), ("/partial", "http-206"),
+                            ("/huge", "oversized")):
             with self.subTest(suffix=suffix):
                 out, err = run(payload(), self.env(), transport=check_ask.http, url=self.base + suffix)
                 self.assertEqual(out, "")
@@ -315,6 +316,7 @@ class RealOpenerTest(Base):
                 self.assertEqual(self.log_lines()[-1].split(" | ")[3], "failed-open:" + cls)
         self.assertEqual([p for p, _ in Handler.seen], ["/v1beta/models/m:generateContent/redirect",
                                                          "/v1beta/models/m:generateContent/forbidden",
+                                                         "/v1beta/models/m:generateContent/partial",
                                                          "/v1beta/models/m:generateContent/huge"])
 
 
