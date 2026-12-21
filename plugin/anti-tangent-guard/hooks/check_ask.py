@@ -111,14 +111,15 @@ def user_text(questions):
     """The judge's user turn: per question a Question line, then one Option
     line per option, each block ending in a newline."""
     out = []
-    for q in questions if isinstance(questions, list) else []:
-        if not isinstance(q, dict):
-            continue
+    for q in _dicts(questions):
         out.append("Question: %s\n" % _text(q.get("question")))
-        for opt in q.get("options") if isinstance(q.get("options"), list) else []:
-            if isinstance(opt, dict):
-                out.append("  Option: %s -- %s\n" % (_text(opt.get("label")), _text(opt.get("description"))))
+        out.extend("  Option: %s -- %s\n" % (_text(opt.get("label")), _text(opt.get("description")))
+                   for opt in _dicts(q.get("options")))
     return "".join(out)
+
+
+def _dicts(value):
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
 def _text(value):
@@ -147,15 +148,15 @@ def verdict(payload):
     return answer["return"], _text(answer.get("why"))
 
 
-def judge(questions, key, url, transport, deadline):
-    """Ask the judge inside a wall-clock deadline. The call runs in a daemon
-    thread because a socket timeout does not bound the DNS lookup; at the
-    deadline the thread is abandoned, not cancelled."""
+def judge(ask, deadline):
+    """Run ask() inside a wall-clock deadline and read its answer. The call
+    runs in a daemon thread because a socket timeout does not bound the DNS
+    lookup; at the deadline the thread is abandoned, not cancelled."""
     box = {}
 
     def work():
         try:
-            box["value"] = transport(url, request_body(questions), key, deadline)
+            box["value"] = ask()
         except BaseException as exc:
             box["error"] = exc
 
@@ -214,55 +215,77 @@ def log_line(trace_log, data, mode, decision):
         pass
 
 
+def _payload(raw):
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _deny(why):
+    why = why.replace("\r", " ").replace("\n", " ")[:WHY_CHARS]
+    reason = REASON + ("\n\nJudge: " + why if why else "")
+    return json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": reason}}) + "\n"
+
+
+def _failed(cls):
+    return "failed-open:%s" % cls, "", "anti-tangent-guard check-ask: failed open (%s)\n" % cls
+
+
+def decide(mode, key, marker, ask):
+    """(decision, stdout, stderr) for one question. ask() is the judge call,
+    made only when no marker is pending and a key is present."""
+    if marker and take_marker(marker):
+        return "skipped-marker", "", ""
+    if not key:
+        return _failed("no-key")
+    try:
+        returned, why = ask()
+    except JudgeError as exc:
+        return _failed(exc)
+    if not returned:
+        return "passed", "", ""
+    if mode == "log":
+        return "would-return", "", ""
+    return _return(marker, why)
+
+
+def _return(marker, why):
+    """Deny the question, but only once its marker is recorded: a question
+    that cannot be recorded passes, so the hook cannot trap a session."""
+    try:
+        if not marker:
+            raise OSError("no state directory")
+        set_marker(marker)
+    except OSError:
+        return "no-state", "", "anti-tangent-guard check-ask: no-state\n"
+    return "returned", _deny(why), ""
+
+
 def run(raw, env, transport=http, url=URL, deadline=DEADLINE_S):
     """Decide one call. Returns (stdout, stderr); both empty means a silent pass."""
     mode = env.get("ANTI_TANGENT_ASK_JUDGE") or ""
     if mode not in ("1", "log"):
         return "", ""
     trace_log = env.get("ATG_TRACE_LOG") or ""
-    try:
-        data = json.loads(raw)
-    except Exception:
-        data = None
-    if not isinstance(data, dict):
+    data = _payload(raw)
+    if data is None:
         log_line(trace_log, {}, mode, "failed-open:bad-input")
-        return "", "anti-tangent-guard check-ask: failed open (bad-input)\n"
+        return _failed("bad-input")[1:]
     if data.get("tool_name") != TOOL:
         return "", ""
-
-    def done(decision, out="", err=""):
-        log_line(trace_log, data, mode, decision)
-        return out, err
-
     marker = marker_path(os.path.dirname(trace_log), _id(data.get("session_id")),
                          _id(data.get("agent_id"))) if trace_log else ""
-    if marker and take_marker(marker):
-        return done("skipped-marker")
     key = env.get("GEMINI_API_KEY") or ""
-    if not key:
-        return done("failed-open:no-key", err="anti-tangent-guard check-ask: failed open (no-key)\n")
     tool_input = data.get("tool_input")
-    questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
-    try:
-        returned, why = judge(questions, key, url, transport, deadline)
-    except JudgeError as exc:
-        return done("failed-open:%s" % exc, err="anti-tangent-guard check-ask: failed open (%s)\n" % exc)
-    if not returned:
-        return done("passed")
-    if mode == "log":
-        return done("would-return")
-    try:
-        if not marker:
-            raise OSError("no state directory")
-        set_marker(marker)
-    except OSError:
-        return done("no-state", err="anti-tangent-guard check-ask: no-state\n")
-    why = why.replace("\r", " ").replace("\n", " ")[:WHY_CHARS]
-    reason = REASON + ("\n\nJudge: " + why if why else "")
-    out = json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": reason}})
-    return done("returned", out=out + "\n")
+    body = request_body(tool_input.get("questions") if isinstance(tool_input, dict) else None)
+    decision, out, err = decide(mode, key, marker,
+                                lambda: judge(lambda: transport(url, body, key, deadline), deadline))
+    log_line(trace_log, data, mode, decision)
+    return out, err
 
 
 def main():
