@@ -489,9 +489,10 @@ is in effect off. Usually nothing is logged when that happens, because the trace
 to the same unwritable place, so check that the trace log's directory is writable rather
 than looking for `skip | no-state`. A bare relative log name puts the markers in the
 hook's working directory. Nothing removes the markers, which are empty, or the
-progress reminder's `progress-asked-*` files beside them; to clear old ones, run
+progress reminder's `progress-asked-*` and the question judge's `ask-returned-*` files
+beside them; to clear old ones, run
 `find /tmp/claude-hooks -name 'stop-asked-*' -mtime +7 -delete` (and the same for
-`progress-asked-*`) against your trace log's directory.
+`progress-asked-*` and `ask-returned-*`) against your trace log's directory.
 
 It enforces that an opened task gets closed, not that every change belongs to a task. A
 session that closes task A and then edits for task B without a new `validate_task_spec`
@@ -650,12 +651,15 @@ keyed on `session_id` and `agent_id`. The next question from that session passes
 removes the marker, so asking again unchanged always goes through, and the question after that is
 judged again. When the marker cannot be created (the directory is missing, read-only or full), the
 question passes and the hook prints `no-state` on stderr: a question that cannot be recorded is
-never returned, so the hook cannot trap a session.
+never returned, so the hook cannot trap a session. The markers follow the stop check's rule: a
+bare relative log name puts them in the hook's working directory, and a marker the next question
+never consumes stays behind until you delete it (see "Stop check (opt-in)" for the `find` command).
 
 **Fail open.** Every path that lets a question through exits 0 with empty stdout; it never prints
 `allow`, which for `AskUserQuestion` would drop the owner's answers. A missing key, the deadline, a
 non-200 answer, a redirect, an oversized or unparseable body all pass with one stderr line naming
-the error class.
+the error class; an HTTP status, a refused redirect included, is named `http-<code>`, such as
+`http-403`.
 
 **Decision log.** While the switch is `1` or `log`, each call appends one line to the trace log
 (same file, same rotation): time, session, `ask`, the decision (`returned`, `would-return`,

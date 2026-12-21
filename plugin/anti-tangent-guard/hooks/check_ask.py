@@ -94,14 +94,17 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedire
 
 def http(url, body, key, timeout):
     """One POST, one attempt. The key travels only in a header, so no error
-    message that prints the URL can print it."""
+    message that prints the URL can print it. urllib raises HTTPError for
+    every status outside 2xx, a refused redirect included; its code is what
+    the log names."""
     req = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "x-goog-api-key": key})
-    with _OPENER.open(req, timeout=timeout) as resp:
-        if resp.status != 200:
-            raise JudgeError("http-%d" % resp.status)
-        raw = resp.read(MAX_RESPONSE_BYTES + 1)
+    try:
+        with _OPENER.open(req, timeout=timeout) as resp:
+            raw = resp.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        raise JudgeError("http-%d" % exc.code)
     if len(raw) > MAX_RESPONSE_BYTES:
         raise JudgeError("oversized")
     return json.loads(raw.decode("utf-8"))
@@ -172,7 +175,10 @@ def judge(ask, deadline):
 
 
 def marker_path(directory, session, agent):
-    digest = hashlib.sha256(("%s\0%s" % (session, agent)).encode("utf-8")).hexdigest()[:16]
+    # surrogatepass: a JSON payload can carry a lone surrogate, which strict
+    # UTF-8 refuses to encode.
+    key = ("%s\0%s" % (session, agent)).encode("utf-8", "surrogatepass")
+    digest = hashlib.sha256(key).hexdigest()[:16]
     return os.path.join(directory, "ask-returned-%s" % digest)
 
 
@@ -224,7 +230,7 @@ def _payload(raw):
 
 
 def _deny(why):
-    why = why.replace("\r", " ").replace("\n", " ")[:WHY_CHARS]
+    why = " ".join(why.split())[:WHY_CHARS]
     reason = REASON + ("\n\nJudge: " + why if why else "")
     return json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",

@@ -5,12 +5,12 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 import urllib.error
-from unittest import mock
 
 import check_ask
 from check_ask import REASON, RUBRIC, URL, run
@@ -20,7 +20,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(HOOKS)))
 SPEC = os.path.join(REPO, "docs", "superpowers", "specs", "2026-12-21-root-cause-nudge-design.md")
 
 QUESTION = "Run 3 scored 4 of 10 against a bar of 8. Another round, ship, or park?"
-WHY = "Reports a missed bar\nand offers only ways to move on. " + "x" * 400
+WHY = "Reports a missed bar\nand\u2028offers\x0bonly\x0cways\x85to\u2029move\r\non. " + "x" * 400
 
 
 def payload(session="sess-1", agent=None, tool_use_id="toolu_01", questions=None):
@@ -78,8 +78,8 @@ class ReturnCycleTest(Base):
         reason = decision["permissionDecisionReason"]
         self.assertTrue(reason.startswith(REASON))
         tail = reason[len(REASON):].split("Judge: ", 1)[1]
-        self.assertEqual(tail, WHY.replace("\n", " ")[:200])
-        self.assertNotIn("\n", tail)
+        self.assertEqual(tail, " ".join(WHY.split())[:200])
+        self.assertEqual(tail.splitlines(), [tail])
         self.assertEqual(err, "")
         self.assertEqual([f for f in os.listdir(self.dir) if f.startswith("ask-returned-")].__len__(), 1)
 
@@ -148,7 +148,7 @@ class PassingPathsTest(Base):
         cases = [
             ("no-key", self.env(key=""), Recorder(answer(True))),
             ("deadline", self.env(), Recorder(answer(True), delay=1.0)),
-            ("HTTPError", self.env(), Recorder(error=urllib.error.HTTPError(URL, 500, "x", {}, None))),
+            ("URLError", self.env(), Recorder(error=urllib.error.URLError("refused"))),
             ("oversized", self.env(), Recorder(error=check_ask.JudgeError("oversized"))),
             ("bad-answer", self.env(), Recorder(bad_json)),
             ("bad-answer", self.env(), Recorder(no_bool)),
@@ -174,6 +174,20 @@ class PassingPathsTest(Base):
             self.assertEqual(len(proc.stderr.splitlines()), lines)
         self.assertEqual([line.split(" | ")[3] for line in self.log_lines()], ["failed-open:no-key"])
 
+    def test_wrapper_forwards_a_deny_the_body_prints(self):
+        root = os.path.join(self.dir, "plugin")
+        os.makedirs(os.path.join(root, "hooks"))
+        deny = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                  "permissionDecisionReason": "stub"}})
+        with open(os.path.join(root, "hooks", "check_ask.py"), "w") as fh:
+            fh.write("import sys\nsys.stdin.read()\nsys.stdout.write(%r)\n" % deny)
+        env = {k: v for k, v in os.environ.items() if k not in check_ask.ENV_NAMES}
+        env.update({"ANTI_TANGENT_GUARD_TRACE_LOG": self.log, "CLAUDE_PLUGIN_ROOT": root,
+                    "ANTI_TANGENT_ASK_JUDGE": "1"})
+        proc = subprocess.run([os.path.join(HOOKS, "check-ask")], input=payload(), env=env,
+                              capture_output=True, text=True, timeout=20)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, deny + "\n", ""))
+
 
 class DecisionLogTest(Base):
     def test_log_carries_ids_but_never_the_question_or_why(self):
@@ -187,6 +201,14 @@ class DecisionLogTest(Base):
         text = "\n".join(lines)
         for secret in (QUESTION[:20], "Another round", "Reports a missed bar", "k-secret"):
             self.assertNotIn(secret, text)
+
+    def test_ids_with_a_lone_surrogate_still_log(self):
+        out, err = run(payload(session="s\ud800x", agent="a\udfffy"), self.env(), transport=Recorder(answer(True)))
+        self.assertIn("deny", out)
+        self.assertEqual(err, "")
+        line = self.log_lines()[-1]
+        self.assertEqual(line.split(" | ")[3], "returned")
+        self.assertIn("session=sx agent=ay", line)
 
 
 class RequestTest(Base):
@@ -232,6 +254,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         body = json.dumps(answer(False)).encode()
+        if self.path.endswith("/forbidden"):
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if self.path.endswith("/huge"):
             body = b" " * (check_ask.MAX_RESPONSE_BYTES + 1)
         self.send_response(200)
@@ -252,15 +279,25 @@ class RealOpenerTest(Base):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.base = "http://127.0.0.1:%d/v1beta/models/m:generateContent" % self.server.server_port
+
+    def run_with_proxies_set(self):
+        """Run the hook in a fresh interpreter whose environment names a dead
+        proxy before check_ask is imported, so an opener that reads proxy
+        variables at build time would route through it and fail."""
         dead = "http://127.0.0.1:9"
-        proxies = {"HTTPS_PROXY": dead, "HTTP_PROXY": dead, "ALL_PROXY": dead,
-                   "https_proxy": dead, "http_proxy": dead, "all_proxy": dead, "NO_PROXY": "", "no_proxy": ""}
-        patcher = mock.patch.dict(os.environ, proxies)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        env = dict(os.environ, HTTPS_PROXY=dead, HTTP_PROXY=dead, ALL_PROXY=dead, https_proxy=dead,
+                   http_proxy=dead, all_proxy=dead, NO_PROXY="", no_proxy="")
+        script = ("import json, sys, check_ask\n"
+                  "out, err = check_ask.run(sys.stdin.read(), json.loads(sys.argv[1]),"
+                  " transport=check_ask.http, url=sys.argv[2])\n"
+                  "sys.stdout.write(out)\nsys.stderr.write(err)\n")
+        proc = subprocess.run([sys.executable, "-B", "-c", script, json.dumps(self.env()), self.base],
+                              input=payload(), env=env, cwd=HOOKS, capture_output=True, text=True, timeout=20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout, proc.stderr
 
     def test_reaches_the_given_url_directly_with_the_key_only_in_the_header(self):
-        out, err = run(payload(), self.env(), transport=check_ask.http, url=self.base)
+        out, err = self.run_with_proxies_set()
         self.assertEqual((out, err), ("", ""))
         self.assertEqual(self.log_lines()[-1].split(" | ")[3], "passed")
         path, headers = Handler.seen[0]
@@ -270,12 +307,14 @@ class RealOpenerTest(Base):
         self.assertEqual([k for k, v in headers.items() if "k-secret" in v], ["X-Goog-Api-Key"])
 
     def test_a_redirect_and_an_oversized_body_fail_open(self):
-        for suffix, cls in (("/redirect", "HTTPError"), ("/huge", "oversized")):
+        for suffix, cls in (("/redirect", "http-302"), ("/forbidden", "http-403"), ("/huge", "oversized")):
             with self.subTest(suffix=suffix):
                 out, err = run(payload(), self.env(), transport=check_ask.http, url=self.base + suffix)
                 self.assertEqual(out, "")
                 self.assertEqual(err, "anti-tangent-guard check-ask: failed open (%s)\n" % cls)
+                self.assertEqual(self.log_lines()[-1].split(" | ")[3], "failed-open:" + cls)
         self.assertEqual([p for p, _ in Handler.seen], ["/v1beta/models/m:generateContent/redirect",
+                                                         "/v1beta/models/m:generateContent/forbidden",
                                                          "/v1beta/models/m:generateContent/huge"])
 
 
