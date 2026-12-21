@@ -102,7 +102,8 @@ with the evidence, and no brief is written.
 **Write the bug-fix brief.** Symptom, cause with evidence (for a bug that does not reproduce and whose
 cause is unknown, the candidate causes and what ruled others out), Goal, AC "a test reproduces the bug and
 fails before the fix" (for a bug that does not reproduce, the instrumentation AC instead; for a
-measured behaviour, the §7.1 stage 1 AC), Non-goals, Files, exact verify commands. Quote the minimum log or trace lines,
+measured behaviour, the §7.1 stage 1 AC; for a faulty check, the corrected check gives the right result on
+the named cases and is re-measured, with the product's bar judged after it), Non-goals, Files, exact verify commands. Quote the minimum log or trace lines,
 fenced, with credentials, tokens and personal data replaced by `***`: the brief is committed and sent to
 a third-party reviewer. The human approves it; it enters the cycle at stage 2.
 

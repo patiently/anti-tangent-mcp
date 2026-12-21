@@ -47,7 +47,9 @@ says. An ordinary test failing inside a task being implemented stays out of scop
    instrumentation criterion from step 3; Non-goals; Files; exact verify commands. For a measured
    behaviour the criterion is instead: "the named scenarios fail at their recorded baseline rate
    before the fix; after it they meet bar B over n runs each, and each neighbouring scenario stays
-   within its existing limit", with rate, n and bar as stated numbers. Quote the
+   within its existing limit", with rate, n and bar as stated numbers. A faulty-check brief's
+   criterion is instead that the corrected check gives the right result on the named cases and has
+   been re-measured; the product's bar is judged after it, not in that brief. Quote the
    fewest log or trace lines that show the problem, fenced, with credentials, tokens and personal
    data replaced by `***` — the brief is committed and sent to a third-party reviewer. Ask the user
    to approve it; it then enters the cycle at stage 2.

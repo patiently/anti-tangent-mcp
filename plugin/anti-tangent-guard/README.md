@@ -631,12 +631,12 @@ for an option that finds it first (the `investigate` skill, or a read-only inves
 | Value | Behaviour |
 |---|---|
 | `1` | Judge each question and return the ones the judge flags. |
-| `log` | Judge and record the decision as `would-return`, never return anything (shadow mode). |
+| `log` | Judge and record the decision as `would-return`, never return anything (shadow mode). No marker is set, so every flagged question is logged, including the repeat that `1` would let through unjudged: the log holds the judge's verdicts, not exactly what `1` would return. |
 | unset, or anything else | Off. The hook exits before reading its input and writes nothing. |
 
 It also needs `GEMINI_API_KEY`, a separate variable from the server's reviewer key so an operator
 can send the guard's question text with a different key. **Turning it on sends every question's text
-and option labels to Google.** That is why it is off by default; run `log` first and read the
+and each option's label and description to Google.** That is why it is off by default; run `log` first and read the
 decisions before choosing `1`.
 
 **Judge.** One `POST` to `gemini-3.1-flash-lite`'s `generateContent` endpoint, with a fixed rubric
