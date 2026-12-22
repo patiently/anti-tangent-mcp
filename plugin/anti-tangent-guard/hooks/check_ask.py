@@ -247,8 +247,9 @@ def _failed(cls):
 
 def decide(mode, key, marker, ask):
     """(decision, stdout, stderr) for one question. ask() is the judge call,
-    made only when no marker is pending and a key is present."""
-    if marker and take_marker(marker):
+    made when a key is present and, in mode 1, no marker is pending. log mode
+    judges every question; it removes a marker mode 1 left without honouring it."""
+    if marker and take_marker(marker) and mode != "log":
         return "skipped-marker", "", ""
     if not key:
         return _failed("no-key")

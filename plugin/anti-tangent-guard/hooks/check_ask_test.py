@@ -137,6 +137,17 @@ class PassingPathsTest(Base):
         self.assertEqual(self.log_lines()[0].split(" | ")[3], "would-return")
         self.assertFalse([f for f in os.listdir(self.dir) if f.startswith("ask-returned-")])
 
+    def test_log_mode_judges_a_question_a_mode_1_marker_is_pending_for(self):
+        judge = Recorder(answer(True))
+        run(payload(agent="sub1"), self.env(), transport=judge)
+        self.assertEqual(len(judge.calls), 1)
+        out, err = run(payload(agent="sub1"), self.env(mode="log"), transport=judge)
+        self.assert_silent_pass(out, err, 0)
+        self.assertEqual(len(judge.calls), 2)
+        self.assertFalse([f for f in os.listdir(self.dir) if f.startswith("ask-returned-")])
+        decisions = [line.split(" | ")[3] for line in self.log_lines()]
+        self.assertEqual(decisions, ["returned", "would-return"])
+
     def test_judge_false_passes(self):
         out, err = run(payload(), self.env(), transport=Recorder(answer(False)))
         self.assert_silent_pass(out, err, 0)
