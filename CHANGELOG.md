@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `cycle.md` §7.1: stage 1 states the measured-behaviour criterion, and at stage 5 a first stuck report on a measured behaviour goes to `investigate`; a stuck report on the brief it produces goes to the human.
-- The debugging rule (`implementation_guidance` and `rules/debugging.md`): a different failure is no longer progress for a pass rate. A change that leaves the rate under its bar, or makes a neighbouring test worse, counts as an attempt whichever cases fail.
+- The debugging rule (`implementation_guidance` and `rules/debugging.md`): a different failure is no longer progress for a pass rate or eval score. A change that leaves it under its bar, or makes a neighbouring test worse, counts as an attempt whichever cases fail.
 - Plugin versions: `anti-tangent-guard` 0.11.0, `anti-tangent-protocol` 0.10.0, marketplace 0.17.0.
 - **Integrators (claude-sandbox).** Not built in this repository. To try the question judge, set `ANTI_TANGENT_ASK_JUDGE=log` and `GEMINI_API_KEY` first, and set `1` only after the decision log has been checked against the owner's reading of the questions. The log holds the judge's verdicts: a question asked again after a flagged one is logged `would-return` too, where mode `1` would let it through unjudged.
 
