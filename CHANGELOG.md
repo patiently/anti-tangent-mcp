@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.36.0] - 2026-12-21
+
+### Added
+
+- `anti-tangent-guard` 0.11.0: a `PreToolUse` hook on `AskUserQuestion`, `check-ask`, off by default. With `ANTI_TANGENT_ASK_JUDGE=1` and a `GEMINI_API_KEY`, it asks `gemini-3.1-flash-lite` whether a question reports a missed measurement and offers only ways to move on (another round, ship, park) without a cause backed by evidence or an option to find one, and denies such a question with a reason that asks for the cause or an `investigate` option, plus the judge's one-sentence `why` cut to 200 characters. The next question from the same `session_id` and `agent_id` passes unjudged, so asking again unchanged always goes through, and the one after is judged again. `ANTI_TANGENT_ASK_JUDGE=log` judges every question and records `would-return` for each one the judge flags, without returning anything or setting a marker, so a repeat that mode `1` would pass unjudged is still judged and logged. Every other path passes with empty stdout and at most one stderr line: the switch off, the key missing, any judge error, the 5-second deadline, a redirect, a body over 64 KiB, and a marker that cannot be created (`no-state`). An HTTP error status, a refused redirect included, is named `failed-open:http-<code>` (for example `http-403`). While on, one decision line per call goes to the guard's trace log with `tool_use_id`, never the question text or the judge's answer.
+- `anti-tangent-protocol` 0.10.0: the `investigate` skill and `cycle.md` §7.5 also cover a measured behaviour (pass rate, eval score) that missed its bar after two fix attempts, a neighbouring test that got worse, or a question the guard returned about such a miss. The controller invokes it and dispatches one read-only investigator on a different or stronger model with the raw runs and the implementer's explanation as claims to check. A faulty check gets a brief to fix the check, which closes on the corrected check re-measured, with the product's bar judged after it; noise or "not a problem" goes to the human. The brief's criterion for a measured behaviour is a baseline rate before the fix and bar B over n runs after it, with neighbouring scenarios inside their limits.
+
+### Changed
+
+- `cycle.md` §7.1: stage 1 states the measured-behaviour criterion, and at stage 5 a first stuck report on a measured behaviour goes to `investigate`; a stuck report on the brief it produces goes to the human.
+- The debugging rule (`implementation_guidance` and `rules/debugging.md`): a different failure is no longer progress for a pass rate or eval score. A change that leaves it under its bar, or makes a neighbouring test worse, counts as an attempt whichever cases fail.
+- Plugin versions: `anti-tangent-guard` 0.11.0, `anti-tangent-protocol` 0.10.0, marketplace 0.17.0.
+- **Integrators (claude-sandbox).** Not built in this repository. To try the question judge, set `ANTI_TANGENT_ASK_JUDGE=log` and `GEMINI_API_KEY` first, and set `1` only after the decision log has been checked against the owner's reading of the questions. The log holds the judge's verdicts: a question asked again after a flagged one is logged `would-return` too, where mode `1` would let it through unjudged.
+
+### Security
+
+- What auto-executes, for a guard pin bump: a new hook runs before every `AskUserQuestion` call. With `ANTI_TANGENT_ASK_JUDGE` unset (the default) it exits before reading its input. Turned on, it starts Python, sends the questions' text and option labels and descriptions to `generativelanguage.googleapis.com` with `GEMINI_API_KEY` in the `x-goog-api-key` header, appends to the trace log, and creates and removes a marker file in the trace log's directory. The URL and model are constants; proxy variables are ignored and redirects are refused.
+
 ## [0.35.0] - 2026-12-16
 
 ### Added

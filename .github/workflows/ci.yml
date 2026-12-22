@@ -135,7 +135,9 @@ jobs:
           # A limited regression tripwire, NOT proof of network isolation: it
           # catches the obvious clients and credential names only. Something
           # determined (python sockets, /dev/tcp, a differently-named key) slips
-          # past. The real guarantee is that these scripts read only stdin and files.
+          # past. The real guarantee is that these scripts read only stdin and files,
+          # with two exceptions that call a vendor when opted in: jev_scan.py and
+          # check_ask.py. Their tests use fake transports and loopback servers only.
           #
           # bench.sh, benchmarks.md and benchmarks.tsv are excluded on purpose:
           # bench.sh is the Task 16 measurement harness and DOES make real
@@ -193,6 +195,9 @@ jobs:
 
       - name: Ship gate
         run: python3 -B plugin/anti-tangent-guard/hooks/check_ship_test.py
+
+      - name: Question judge, no network
+        run: python3 -B plugin/anti-tangent-guard/hooks/check_ask_test.py
 
       - name: Calibration corpus builder
         run: python3 -B plugin/anti-tangent-guard/evals/build-jev-comments-test.py

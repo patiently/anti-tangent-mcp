@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# PreToolUse hook on AskUserQuestion: send back a question that reports a
+# missed measurement and offers only ways to move on, at most once in a row.
+# The Python body owns the judge call, the marker and the decision log; this
+# wrapper owns the switch, the trace rotation and failing open. Every pass is
+# exit 0 with empty stdout: for AskUserQuestion an "allow" without
+# updatedInput would not carry the owner's answers back.
+set -uo pipefail
+
+# Off unless exactly 1 or log, and off means silent: no trace line, no read.
+case "${ANTI_TANGENT_ASK_JUDGE:-}" in
+    1 | log) ;;
+    *) exit 0 ;;
+esac
+
+PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+TRACE_LOG="${ANTI_TANGENT_GUARD_TRACE_LOG:-/tmp/claude-hooks/anti-tangent-guard.log}"
+# Mode 700 on creation: the default lives in a world-writable directory.
+mkdir -p -m 700 "$(dirname "$TRACE_LOG")" 2>/dev/null || true
+
+atg_rotate_trace() {
+    local max=${ANTI_TANGENT_GUARD_TRACE_MAX_BYTES:-1048576} size
+    [[ "$max" =~ ^[0-9]+$ ]] || max=1048576
+    [[ -L "$TRACE_LOG" ]] && return 0
+    [[ -f "$TRACE_LOG" ]] || return 0
+    size=$(wc -c < "$TRACE_LOG" 2>/dev/null) || return 0
+    [[ "$size" -gt "$max" ]] || return 0
+    mv -f "$TRACE_LOG" "$TRACE_LOG.1" 2>/dev/null || true
+    return 0
+}
+atg_rotate_trace
+
+trace() {
+    [[ -L "$TRACE_LOG" ]] && return 0
+    local ev=${1//[$'\r\n|']/}
+    printf '%s | s=- | ask | %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ev" \
+        >> "$TRACE_LOG" 2>/dev/null || true
+}
+
+command -v python3 >/dev/null 2>&1 || { trace "failed-open:no-python3"; exit 0; }
+[[ -r "$PLUGIN_ROOT/hooks/check_ask.py" ]] || { trace "failed-open:no-body"; exit 0; }
+
+# The body writes its decision line itself. Its stdout is passed on only when
+# it exited 0, so a body that died part-way cannot hand the host half a
+# decision. -I keeps the environment and the working directory off sys.path.
+ATG_OUT=$(ATG_TRACE_LOG="$TRACE_LOG" python3 -I -B "$PLUGIN_ROOT/hooks/check_ask.py")
+status=$?
+if [[ "$status" -ne 0 ]]; then
+    trace "failed-open:python-exit=$status"
+    exit 0
+fi
+[[ -n "$ATG_OUT" ]] && printf '%s\n' "$ATG_OUT"
+exit 0

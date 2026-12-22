@@ -22,6 +22,10 @@
       {
         "matcher": "Bash",
         "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/check-ship\"", "timeout": 10 }]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/check-ask\"", "timeout": 10 }]
       }
     ],
     "Stop": [
