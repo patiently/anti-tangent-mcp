@@ -647,9 +647,9 @@ sends the key only in the `x-goog-api-key` header, reads at most 64 KiB of answe
 after 5 seconds of wall-clock time.
 
 **At most one return in a row.** A returned question leaves a marker in the trace log's directory,
-keyed on `session_id` and `agent_id`. The next question from that session passes unjudged and
-removes the marker, so asking again unchanged always goes through, and the question after that is
-judged again. When the marker cannot be created (the directory is missing, read-only or full), the
+keyed on `session_id` and `agent_id`. In mode `1` the next question from that session passes
+unjudged and removes the marker, so asking again unchanged always goes through, and the question
+after that is judged again. In `log` mode that question is judged and the marker is removed. When the marker cannot be created (the directory is missing, read-only or full), the
 question passes and the hook prints `no-state` on stderr: a question that cannot be recorded is
 never returned, so the hook cannot trap a session. The markers follow the stop check's rule: a
 bare relative log name puts them in the hook's working directory, and a marker the next question

@@ -7,11 +7,11 @@ path leaves stdout empty, because an "allow" for AskUserQuestion without
 updatedInput would not carry the owner's answers back. A failure prints one
 line on stderr.
 
-Modes, from ANTI_TANGENT_ASK_JUDGE: "1" judges and returns, "log" judges and
-only records what it would have done, anything else is off and touches
-nothing. One decision line per call goes to the guard's trace log while the
-switch is on; it never holds the question text or the judge's answer, which
-can quote it.
+Modes, from ANTI_TANGENT_ASK_JUDGE: "1" judges and returns, "log" judges every
+question and records the verdict without returning anything, anything else is
+off and touches nothing. One decision line per call goes to the guard's trace
+log while the switch is on; it never holds the question text or the judge's
+answer, which can quote it.
 
 The marker that stops a second return in a row lives in the trace log's
 directory, keyed on session_id and agent_id. A question that cannot be
